@@ -1,27 +1,49 @@
-//! Linux: a "Midah Microphone" that carries your real mic plus Midah's sounds.
+//! Linux: Midah's sounds in your microphone.
 //!
-//! The graph, built with pactl so it works on PipeWire (via pipewire-pulse) and PulseAudio:
+//! Two ways, picked automatically:
+//!
+//! **Filter mode** (WirePlumber 0.5+, most current distros). Like the Windows effect: your mic
+//! keeps its name and stays the default, and WirePlumber quietly routes every app recording
+//! from it through Midah first. Built from a `pw-loopback` smart filter:
+//!
+//!   your mic ──▶ midah_filter_in ─┐
+//!   Midah sounds ─▶ midah_mix ────┴──▶ midah_filter  (filter.smart, target = your mic)
+//!
+//! Apps that ask for your mic get `midah_filter` instead. If Midah stops, the filter goes away
+//! and apps get the plain mic again.
+//!
+//! **Virtual mic mode** (older WirePlumber, or PulseAudio). A "Midah Microphone" that carries
+//! your mic plus the sounds, made the default input while Midah runs:
 //!
 //!   your mic ──loopback──┐
 //!                        ├──▶ midah_mix (null sink) ── monitor ──▶ midah_mic ("Midah Microphone")
-//!   Midah sounds (pacat)─┘
+//!   Midah sounds ────────┘
 //!
-//! Streams can only be pointed at sinks by name, so the mix is a sink and the microphone is a
-//! remap of its monitor.
-//!
-//! While Midah runs, Midah Microphone is the default input, so Discord, games and the browser
-//! pick it up without choosing anything, the same way Soundpad works on Windows. On quit the
-//! previous default comes back and the nodes go away.
+//! Streams can only be pointed at sinks by name, so in both modes the sounds go into the
+//! `midah_mix` sink. Set MIDAH_LINUX_MIC=virtual or =filter to force a mode.
 
 use serde::Serialize;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 pub const SOURCE_NAME: &str = "midah_mic";
 pub const MIX_NAME: &str = "midah_mix";
+pub const FILTER_NAME: &str = "midah_filter";
+const FILTER_IN_NAME: &str = "midah_filter_in";
+const LOOPBACK_GROUP: &str = "midah-filter";
 const SOURCE_DESCRIPTION: &str = "Midah Microphone";
-const MIX_DESCRIPTION: &str = "Midah mix (internal)";
+const MIX_DESCRIPTION: &str = "Midah sounds (internal)";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Smart filter in front of the real mic.
+    Filter,
+    /// "Midah Microphone" as the default input.
+    Virtual,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Source {
@@ -31,7 +53,9 @@ pub struct Source {
 }
 
 struct Running {
+    mode: Mode,
     modules: Vec<u32>,
+    filter: Option<Child>,
     mic: String,
     previous_default: Option<String>,
 }
@@ -50,6 +74,10 @@ fn pactl(args: &[&str]) -> Result<String, String> {
     }
 }
 
+fn ok(cmd: &str, args: &[&str]) -> bool {
+    Command::new(cmd).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+
 /// A sound server answers on the Pulse API (pipewire-pulse or PulseAudio).
 pub fn pipewire_running() -> Result<(), String> {
     pactl(&["info"]).map(|_| ()).map_err(|e| {
@@ -57,8 +85,33 @@ pub fn pipewire_running() -> Result<(), String> {
     })
 }
 
+/// "Compiled with libwireplumber 0.5.11" -> (0, 5)
+fn wireplumber_version() -> Option<(u32, u32)> {
+    let out = Command::new("wireplumber").arg("--version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let v = text.split_whitespace().find(|w| w.chars().next().map_or(false, |c| c.is_ascii_digit()) && w.contains('.'))?;
+    let mut parts = v.split('.').map(|p| p.parse::<u32>().ok());
+    Some((parts.next()??, parts.next()??))
+}
+
+pub fn pick_mode() -> Mode {
+    match std::env::var("MIDAH_LINUX_MIC").as_deref() {
+        Ok("virtual") => return Mode::Virtual,
+        Ok("filter") => return Mode::Filter,
+        _ => {}
+    }
+    let info = pactl(&["info"]).unwrap_or_default().to_lowercase();
+    let wp_ok = wireplumber_version().map_or(false, |v| v >= (0, 5));
+    let tools = ok("pw-loopback", &["--help"]) && ok("pw-link", &["--help"]);
+    if info.contains("pipewire") && wp_ok && tools { Mode::Filter } else { Mode::Virtual }
+}
+
 pub fn default_source() -> Option<String> {
     pactl(&["get-default-source"]).ok().filter(|s| !s.is_empty())
+}
+
+fn is_ours(name: &str) -> bool {
+    name == SOURCE_NAME || name == MIX_NAME || name == FILTER_NAME || name == FILTER_IN_NAME
 }
 
 /// Microphones to wrap: everything but monitors of outputs and Midah's own. Virtual sources
@@ -68,7 +121,7 @@ pub fn list_sources() -> Vec<Source> {
     let running_mic = RUNNING.lock().unwrap().as_ref().map(|r| r.mic.clone());
     // When Midah's mic is the default, the real default is the one Midah wraps.
     let effective_default = match default.as_deref() {
-        Some(SOURCE_NAME) => running_mic,
+        Some(n) if is_ours(n) => running_mic,
         _ => default,
     };
     let Ok(text) = pactl(&["list", "sources"]) else { return Vec::new() };
@@ -77,7 +130,7 @@ pub fn list_sources() -> Vec<Source> {
     let mut is_monitor = false;
     let flush = |name: &mut Option<String>, desc: Option<String>, is_monitor: bool, out: &mut Vec<Source>| {
         if let Some(n) = name.take() {
-            if !is_monitor && n != SOURCE_NAME && n != MIX_NAME && !n.ends_with(".monitor") {
+            if !is_monitor && !is_ours(&n) && !n.ends_with(".monitor") {
                 out.push(Source {
                     is_default: effective_default.as_deref() == Some(n.as_str()),
                     label: desc.unwrap_or_else(|| n.clone()),
@@ -111,16 +164,24 @@ fn load_module(args: &[&str]) -> Result<u32, String> {
     out.parse::<u32>().map_err(|_| format!("Unexpected answer from pactl: {}", out))
 }
 
+fn unload(modules: &[u32]) {
+    for m in modules.iter().rev() {
+        let _ = pactl(&["unload-module", &m.to_string()]);
+    }
+}
+
 /// Leftovers from a Midah that didn't quit cleanly.
-fn unload_stale() {
-    let Ok(list) = pactl(&["list", "short", "modules"]) else { return };
-    for line in list.lines() {
-        if line.contains(SOURCE_NAME) || line.contains(MIX_NAME) {
-            if let Some(id) = line.split_whitespace().next() {
-                let _ = pactl(&["unload-module", id]);
+fn clean_stale() {
+    if let Ok(list) = pactl(&["list", "short", "modules"]) {
+        for line in list.lines() {
+            if line.contains(SOURCE_NAME) || line.contains(MIX_NAME) {
+                if let Some(id) = line.split_whitespace().next() {
+                    let _ = pactl(&["unload-module", id]);
+                }
             }
         }
     }
+    let _ = Command::new("pkill").args(["-f", &format!("pw-loopback -n {}", LOOPBACK_GROUP)]).status();
 }
 
 pub fn is_running() -> bool {
@@ -131,34 +192,77 @@ pub fn running_mic() -> Option<String> {
     RUNNING.lock().unwrap().as_ref().map(|r| r.mic.clone())
 }
 
-/// Builds Midah Microphone around `mic` (or the current default mic) and makes it the default.
-pub fn start(mic: Option<String>) -> Result<(), String> {
-    pipewire_running()?;
-    let previous_default = match RUNNING.lock().unwrap().take() {
-        Some(r) => {
-            for m in r.modules.iter().rev() {
-                let _ = pactl(&["unload-module", &m.to_string()]);
-            }
-            r.previous_default
-        }
-        None => default_source().filter(|s| s != SOURCE_NAME),
-    };
-    unload_stale();
+pub fn running_mode() -> Option<Mode> {
+    RUNNING.lock().unwrap().as_ref().map(|r| r.mode)
+}
 
-    let real_mic = mic
-        .filter(|m| !m.is_empty() && m != SOURCE_NAME)
-        .or_else(|| previous_default.clone())
-        .or_else(|| list_sources().first().map(|s| s.id.clone()));
-
-    let mut modules = Vec::new();
-    modules.push(load_module(&[
+fn mix_sink() -> Result<u32, String> {
+    load_module(&[
         "module-null-sink",
         &format!("sink_name={}", MIX_NAME),
         "rate=48000",
         "channels=2",
         "channel_map=front-left,front-right",
         &format!("sink_properties=device.description=\"{}\"", MIX_DESCRIPTION),
-    ])?);
+    ])
+}
+
+fn wait_for_port(port: &str, timeout: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < timeout {
+        if let Ok(out) = Command::new("pw-link").arg("-i").output() {
+            if String::from_utf8_lossy(&out.stdout).lines().any(|l| l.trim() == port) {
+                return true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
+/// Filter mode: a smart filter in front of `real`, fed by the mic and the sounds sink.
+fn start_filter(real: &str, label: &str) -> Result<(Vec<u32>, Child), String> {
+    let modules = vec![mix_sink()?];
+    let capture = format!(
+        "{{ node.name={} node.description=\"Midah input\" audio.position=[FL FR] }}",
+        FILTER_IN_NAME
+    );
+    let playback = format!(
+        "{{ node.name={} node.description=\"{} (with Midah)\" media.class=Audio/Source audio.position=[FL FR] \
+         filter.smart=true filter.smart.name=midah filter.smart.target={{ node.name=\"{}\" }} }}",
+        FILTER_NAME,
+        label.replace('"', "'"),
+        real
+    );
+    let child = Command::new("pw-loopback")
+        .args(["-n", LOOPBACK_GROUP, "--capture-props", &capture, "--playback-props", &playback])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            unload(&modules);
+            format!("Couldn't start pw-loopback: {}", e)
+        })?;
+    let mut child = child;
+    for ch in ["FL", "FR"] {
+        let input = format!("{}:input_{}", FILTER_IN_NAME, ch);
+        if !wait_for_port(&input, Duration::from_secs(3)) {
+            let _ = child.kill();
+            unload(&modules);
+            return Err("Midah's mic filter didn't appear in PipeWire".into());
+        }
+        // Input ports mix everything linked to them: the mic (linked by WirePlumber) and this.
+        if !ok("pw-link", &[&format!("{}:monitor_{}", MIX_NAME, ch), &input]) {
+            warn!("Couldn't link Midah sounds into the filter ({})", ch);
+        }
+    }
+    Ok((modules, child))
+}
+
+/// Virtual mic mode: "Midah Microphone" made of `real` plus the sounds.
+fn start_virtual(real: Option<&str>) -> Result<Vec<u32>, String> {
+    let mut modules = vec![mix_sink()?];
     match load_module(&[
         "module-remap-source",
         &format!("master={}.monitor", MIX_NAME),
@@ -169,14 +273,11 @@ pub fn start(mic: Option<String>) -> Result<(), String> {
     ]) {
         Ok(m) => modules.push(m),
         Err(e) => {
-            for m in modules.iter().rev() {
-                let _ = pactl(&["unload-module", &m.to_string()]);
-            }
+            unload(&modules);
             return Err(format!("Couldn't create Midah Microphone: {}", e));
         }
     }
-
-    if let Some(real) = real_mic.as_deref() {
+    if let Some(real) = real {
         match load_module(&[
             "module-loopback",
             &format!("source={}", real),
@@ -192,30 +293,78 @@ pub fn start(mic: Option<String>) -> Result<(), String> {
     } else {
         warn!("No microphone found; Midah Microphone will carry sounds only");
     }
-
     if let Err(e) = pactl(&["set-default-source", SOURCE_NAME]) {
         warn!("Couldn't make Midah Microphone the default input: {}", e);
     }
+    Ok(modules)
+}
+
+/// Puts Midah's sounds into `mic` (or the current default mic).
+pub fn start(mic: Option<String>) -> Result<(), String> {
+    pipewire_running()?;
+    let previous_default = match RUNNING.lock().unwrap().take() {
+        Some(mut r) => {
+            if let Some(mut c) = r.filter.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            unload(&r.modules);
+            r.previous_default
+        }
+        None => default_source().filter(|s| !is_ours(s)),
+    };
+    clean_stale();
+
+    let sources = list_sources();
+    let real_mic = mic
+        .filter(|m| !m.is_empty() && !is_ours(m))
+        .or_else(|| previous_default.clone())
+        .or_else(|| sources.first().map(|s| s.id.clone()));
+
+    let mut mode = pick_mode();
+    let mut filter = None;
+    let modules = match (mode, real_mic.as_deref()) {
+        (Mode::Filter, Some(real)) => {
+            let label = sources.iter().find(|s| s.id == real).map(|s| s.label.clone()).unwrap_or_else(|| real.to_string());
+            match start_filter(real, &label) {
+                Ok((m, child)) => {
+                    filter = Some(child);
+                    m
+                }
+                Err(e) => {
+                    warn!("Filter mode failed ({}), using Midah Microphone instead", e);
+                    mode = Mode::Virtual;
+                    start_virtual(Some(real))?
+                }
+            }
+        }
+        _ => {
+            mode = Mode::Virtual;
+            start_virtual(real_mic.as_deref())?
+        }
+    };
 
     crate::audio::mic::mic_mixer().set_sink(Some(Box::new(crate::audio::mic::linux_sink::PipeSink::new(MIX_NAME))));
-    info!("Midah Microphone is up (mic: {:?})", real_mic);
-    *RUNNING.lock().unwrap() = Some(Running { modules, mic: real_mic.unwrap_or_default(), previous_default });
+    info!("Midah is in the mic ({:?} mode, mic: {:?})", mode, real_mic);
+    *RUNNING.lock().unwrap() = Some(Running { mode, modules, filter, mic: real_mic.unwrap_or_default(), previous_default });
     Ok(())
 }
 
-/// Removes Midah Microphone and gives back the default input it took.
+/// Takes Midah out of the mic and gives back anything it changed.
 pub fn stop() {
     crate::audio::mic::mic_mixer().set_sink(None);
-    let Some(r) = RUNNING.lock().unwrap().take() else { return };
-    if default_source().as_deref() == Some(SOURCE_NAME) {
+    let Some(mut r) = RUNNING.lock().unwrap().take() else { return };
+    if let Some(mut c) = r.filter.take() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    if r.mode == Mode::Virtual && default_source().as_deref() == Some(SOURCE_NAME) {
         if let Some(prev) = r.previous_default.as_deref() {
             let _ = pactl(&["set-default-source", prev]);
         }
     }
-    for m in r.modules.iter().rev() {
-        let _ = pactl(&["unload-module", &m.to_string()]);
-    }
-    info!("Midah Microphone removed");
+    unload(&r.modules);
+    info!("Midah taken out of the mic");
 }
 
 #[cfg(test)]
@@ -267,47 +416,97 @@ mod tests {
         bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
     }
 
-    /// Needs a running PipeWire with pipewire-pulse. Run with `cargo test -- --ignored`.
+    fn strengths(got: &[f32]) -> (f32, f32, f32) {
+        let tail = &got[got.len() / 4..];
+        (goertzel(tail, 440.0), goertzel(tail, 1000.0), goertzel(tail, 700.0))
+    }
+
+    fn default_record(secs: f32) -> Vec<f32> {
+        let mut child = Command::new("pacat")
+            .args(["--record", "--raw", "--format=float32le", "--rate=48000", "--channels=1", "--latency-msec=10"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        std::thread::sleep(std::time::Duration::from_secs_f32(secs));
+        let _ = child.kill();
+        let _ = child.wait();
+        reader.join().unwrap().chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    fn assert_both(label: &str, got: &[f32]) {
+        assert!(got.len() > 24_000, "{}: recorded {} samples", label, got.len());
+        let (mic, sound, off) = strengths(got);
+        println!("{:<28} 440 Hz (mic) {:.4}  1000 Hz (sound) {:.4}  700 Hz (none) {:.4}", label, mic, sound, off);
+        assert!(mic > off * 10.0, "{}: mic voice missing", label);
+        assert!(sound > off * 10.0, "{}: Midah sound missing", label);
+    }
+
+    /// Needs a running PipeWire with pipewire-pulse. Run with `--ignored`; set
+    /// MIDAH_LINUX_MIC=virtual to test the fallback.
     #[test]
     #[ignore]
-    fn midah_microphone_carries_mic_and_sounds() {
-        // A stand-in "real" microphone that hums at 440 Hz.
-        let fake_out = load_module(&["module-null-sink", "sink_name=fake_out", "channel_map=front-left,front-right"]).unwrap();
-        let fake = load_module(&["module-remap-source", "master=fake_out.monitor", "source_name=fake_mic", "channel_map=front-left,front-right"]).unwrap();
+    fn midah_sounds_reach_the_mic() {
+        // A stand-in hardware mic humming at 440 Hz (a plain node, like a real alsa_input).
+        let fake = load_module(&["module-null-sink", "media.class=Audio/Source/Virtual", "sink_name=fake_mic", "channel_map=front-left,front-right"]).unwrap();
         pactl(&["set-default-source", "fake_mic"]).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let hum = dir.path().join("hum.wav");
-        tone_wav(&hum, 440.0, 12.0);
-        let mut hum_player = Command::new("paplay").args(["--device=fake_out", hum.to_str().unwrap()]).spawn().unwrap();
+        tone_wav(&hum, 440.0, 14.0);
+        let mut hum_player = Command::new("pw-play").args(["--target", "fake_mic", hum.to_str().unwrap()]).spawn().unwrap();
 
         start(None).unwrap();
-        assert_eq!(default_source().as_deref(), Some(SOURCE_NAME), "Midah Microphone should be the default input");
+        let mode = running_mode().unwrap();
+        println!("mode: {:?}", mode);
         assert_eq!(running_mic().as_deref(), Some("fake_mic"));
-        assert!(list_sources().iter().any(|s| s.id == "fake_mic" && s.is_default), "the wrapped mic still reads as default");
-        assert!(!list_sources().iter().any(|s| s.id == SOURCE_NAME));
+        assert!(list_sources().iter().any(|s| s.id == "fake_mic" && s.is_default), "the wrapped mic reads as default");
+        assert!(!list_sources().iter().any(|s| is_ours(&s.id)), "Midah's own nodes aren't offered as mics");
 
         let beep = dir.path().join("beep.wav");
-        tone_wav(&beep, 1000.0, 8.0);
+        tone_wav(&beep, 1000.0, 12.0);
         std::thread::sleep(std::time::Duration::from_millis(500));
         let src = crate::audio::SymphoniaAudioSource::new(beep.to_str().unwrap(), 0.0).unwrap();
         crate::audio::mic::mic_mixer().play("beep", src, 1.0);
-
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let got = record(SOURCE_NAME, 4.0);
-        assert!(got.len() > 24_000, "recorded {} samples", got.len());
-        let tail = &got[got.len() / 4..];
-        let (mic, sound, off) = (goertzel(tail, 440.0), goertzel(tail, 1000.0), goertzel(tail, 700.0));
-        println!("440 Hz (mic) {:.4}  1000 Hz (sound) {:.4}  700 Hz (none) {:.4}", mic, sound, off);
-        assert!(mic > off * 10.0, "mic voice missing from Midah Microphone");
-        assert!(sound > off * 10.0, "sound missing from Midah Microphone");
+
+        match mode {
+            Mode::Filter => {
+                assert_eq!(default_source().as_deref(), Some("fake_mic"), "filter mode leaves the default alone");
+                assert_both("app asking for fake_mic", &record("fake_mic", 3.0));
+                assert_both("app using the default mic", &default_record(3.0));
+            }
+            Mode::Virtual => {
+                assert_eq!(default_source().as_deref(), Some(SOURCE_NAME), "Midah Microphone is the default input");
+                assert_both("app using Midah Microphone", &record(SOURCE_NAME, 3.0));
+                assert_both("app using the default mic", &default_record(3.0));
+            }
+        }
 
         stop();
         assert_eq!(default_source().as_deref(), Some("fake_mic"), "default input restored");
         let modules = pactl(&["list", "short", "modules"]).unwrap();
         assert!(!modules.contains(SOURCE_NAME) && !modules.contains(MIX_NAME), "modules removed");
+        // With Midah gone, the mic is plain again.
+        // WirePlumber may re-place the stand-in hum when the graph changes (a real mic has
+        // no stream feeding it), so pin it back to the fake mic by port.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let inputs = String::from_utf8_lossy(&Command::new("pw-link").arg("-i").output().unwrap().stdout).to_string();
+        for ch in ["FL", "FR"] {
+            let _ = Command::new("pw-link").args(["-d", &format!("pw-play:output_{}", ch), &format!("auto_null:playback_{}", ch)]).status();
+            if let Some(port) = inputs.lines().map(str::trim).find(|l| l.starts_with("fake_mic:") && l.ends_with(ch)) {
+                let _ = Command::new("pw-link").args([&format!("pw-play:output_{}", ch), port]).status();
+            }
+        }
+        let (mic, sound, off) = strengths(&record("fake_mic", 2.0));
+        println!("after stop: 440 {:.4} 1000 {:.4} 700 {:.4}", mic, sound, off);
+        assert!(mic > off * 10.0 && sound < mic / 10.0, "after stop the mic carries no sounds");
 
         let _ = hum_player.kill();
         let _ = pactl(&["unload-module", &fake.to_string()]);
-        let _ = pactl(&["unload-module", &fake_out.to_string()]);
     }
 }

@@ -22,7 +22,7 @@ Looking for help? Open an issue on the GitHub or join the [discord server!](http
 - **Sound Categorization**: Order your sounds with categories so your app doesn't stay messy.
 - **Playback volume**: Set an output device to hear your own audios. Control output, playback and individual audio volume.
 - **Local-only**: Play audio locally only and don't output it to your mic
-- **Plays straight into your mic**: no VB-Cable. On Windows, Midah adds itself to your microphone the way Soundpad does, so every app hears your sounds without picking a device. On Linux, it adds a "Midah Microphone" to PipeWire that carries your mic and your sounds.
+- **Plays straight into your mic**: no VB-Cable. On Windows, Midah adds itself to your microphone the way Soundpad does, so every app hears your sounds without picking a device. On Linux with PipeWire and WirePlumber 0.5+, it works the same way: apps recording from your mic get your sounds too. Older setups get a "Midah Microphone" that becomes your default input while Midah is open.
 - **YouTube Integration**: Search and import audio directly from YouTube, no API key. Downloads use `yt-dlp` and `ffmpeg`, which are automatically installed.
 
 ### User Interface

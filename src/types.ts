@@ -86,4 +86,5 @@ export interface MicStatus {
   active: boolean;
   devices: MicDevice[];
   message?: string | null;
+  mode?: 'filter' | 'virtual' | null;
 }

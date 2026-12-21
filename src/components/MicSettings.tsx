@@ -41,7 +41,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
             <>
               <p className="font-mono text-sm text-gray-300">
                 {status.active
-                  ? isWindows
+                  ? isWindows || status.mode === 'filter'
                     ? `Sounds play through ${wrapped?.label ?? 'your microphone'}.`
                     : 'Sounds play through "Midah Microphone", your default input while Midah is open.'
                   : 'Sounds aren\'t reaching a microphone yet.'}

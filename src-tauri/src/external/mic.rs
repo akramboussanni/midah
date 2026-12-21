@@ -19,6 +19,8 @@ pub struct MicStatus {
     pub active: bool,
     pub devices: Vec<MicDevice>,
     pub message: Option<String>,
+    /// Linux: "filter" (inside your mic) or "virtual" (a separate Midah Microphone).
+    pub mode: Option<String>,
 }
 
 /// Starts whatever the platform needs so sounds reach the mic. Called once at launch.
@@ -33,7 +35,7 @@ pub fn start_on_launch() {
         if enabled {
             let mic = crate::database::get_setting("mic_device").ok().flatten();
             if let Err(e) = crate::external::pipewire::start(mic) {
-                tracing::warn!("Midah Microphone not started: {}", e);
+                tracing::warn!("Midah not added to the mic: {}", e);
             }
         }
     }
@@ -60,13 +62,13 @@ fn status() -> Result<MicStatus, String> {
             .map(|d| MicDevice { id: d.id, label: d.label, is_default: d.is_default, enabled: d.enabled })
             .collect();
         let active = devices.iter().any(|d| d.enabled);
-        return Ok(MicStatus { platform, supported: true, active, devices, message: None });
+        return Ok(MicStatus { platform, supported: true, active, devices, message: None, mode: None });
     }
     #[cfg(target_os = "linux")]
     {
         use crate::external::pipewire;
         if let Err(e) = pipewire::pipewire_running() {
-            return Ok(MicStatus { platform, supported: false, active: false, devices: vec![], message: Some(e) });
+            return Ok(MicStatus { platform, supported: false, active: false, devices: vec![], message: Some(e), mode: None });
         }
         let running = pipewire::is_running();
         let wrapped = pipewire::running_mic();
@@ -74,7 +76,11 @@ fn status() -> Result<MicStatus, String> {
             .into_iter()
             .map(|s| MicDevice { enabled: running && wrapped.as_deref() == Some(s.id.as_str()), id: s.id, label: s.label, is_default: s.is_default })
             .collect();
-        return Ok(MicStatus { platform, supported: true, active: running, devices, message: None });
+        let mode = pipewire::running_mode().map(|m| match m {
+            pipewire::Mode::Filter => "filter".to_string(),
+            pipewire::Mode::Virtual => "virtual".to_string(),
+        });
+        return Ok(MicStatus { platform, supported: true, active: running, devices, message: None, mode });
     }
     #[allow(unreachable_code)]
     Ok(MicStatus {
@@ -83,6 +89,7 @@ fn status() -> Result<MicStatus, String> {
         active: false,
         devices: vec![],
         message: Some("Playing into the microphone isn't available on this system yet.".into()),
+        mode: None,
     })
 }
 
@@ -131,7 +138,7 @@ pub async fn enable_mic(app: tauri::AppHandle, device_id: String) -> Result<MicS
     get_mic_status().await
 }
 
-/// Windows: take Midah's effect off this microphone. Linux: remove Midah Microphone.
+/// Windows: take Midah's effect off this microphone. Linux: take Midah out of the mic.
 #[tauri::command]
 pub async fn disable_mic(device_id: String) -> Result<MicStatus, String> {
     #[cfg(target_os = "windows")]
