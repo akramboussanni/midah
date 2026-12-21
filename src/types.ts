@@ -88,3 +88,10 @@ export interface MicStatus {
   message?: string | null;
   mode?: 'filter' | 'virtual' | null;
 }
+
+export interface VoiceStatus {
+  enabled: boolean;
+  state: 'off' | 'downloading' | 'loading' | 'learning' | 'on' | 'waiting' | 'unsupported' | 'error';
+  progress?: number | null;
+  message?: string | null;
+}

@@ -1,0 +1,11 @@
+[package]
+name = "voxlock"
+version = "0.1.0"
+edition = "2021"
+description = "VoxLock voice isolation (https://github.com/arbazsiddiqui/voxlock), streaming, on ONNX Runtime"
+license = "Apache-2.0"
+
+[dependencies]
+# rc.10 is the newest that builds on Rust 1.86 (the Windows release build is pinned to it).
+# load-dynamic: onnxruntime is downloaded at run time, so the installer stays small.
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }

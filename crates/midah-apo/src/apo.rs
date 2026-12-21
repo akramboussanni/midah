@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 
-use micfeed::{Reader, Ring, TOTAL_BYTES, WINDOWS_SECTION_NAME};
+use micfeed::{Reader, Ring, UpWriter, CAP_VOICE_REPLACE, TOTAL_BYTES, WINDOWS_MIC_UP_NAME, WINDOWS_SECTION_NAME};
 use windows::core::{implement, Interface, IUnknown, Result, GUID, HRESULT, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, BOOL, CLASS_E_CLASSNOTAVAILABLE, E_POINTER, HANDLE, INVALID_HANDLE_VALUE, S_FALSE,
@@ -65,6 +65,10 @@ struct Section {
 
 impl Section {
     fn open() -> Option<Self> {
+        Self::open_named(WINDOWS_SECTION_NAME)
+    }
+
+    fn open_named(section_name: &str) -> Option<Self> {
         unsafe {
             // Everyone and low integrity processes may read and write; it only carries audio.
             let sddl = wide("D:(A;;GA;;;WD)(A;;GA;;;SY)(A;;GA;;;LS)S:(ML;;NW;;;LW)");
@@ -81,7 +85,7 @@ impl Section {
                 lpSecurityDescriptor: sd.0,
                 bInheritHandle: BOOL(0),
             };
-            let name = wide(WINDOWS_SECTION_NAME);
+            let name = wide(section_name);
             let handle = CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
                 if have_sd { Some(&sa) } else { None },
@@ -131,6 +135,9 @@ struct Rt {
     channels: usize,
     is_float: bool,
     last_retry_ms: u64,
+    /// The raw microphone goes up to the app through this, for voice isolation.
+    up: Option<Section>,
+    up_writer: UpWriter,
 }
 
 #[implement(IAudioProcessingObject, IAudioProcessingObjectRT, IAudioProcessingObjectConfiguration, IAudioSystemEffects)]
@@ -150,6 +157,8 @@ impl MidahApo {
                 channels: 0,
                 is_float: false,
                 last_retry_ms: 0,
+                up: None,
+                up_writer: UpWriter::new(48_000),
             }),
         }
     }
@@ -343,7 +352,9 @@ impl IAudioProcessingObjectConfiguration_Impl for MidahApo_Impl {
             Some(f) => {
                 rt.channels = f.dwSamplesPerFrame as usize;
                 rt.is_float = f.guidFormatType == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT && f.dwBytesPerSampleContainer == 4;
-                rt.reader = Reader::new(f.fFramesPerSecond.round().max(1.0) as u32);
+                let rate = f.fFramesPerSecond.round().max(1.0) as u32;
+                rt.reader = Reader::new(rate);
+                rt.up_writer = UpWriter::new(rate);
             }
             None => {
                 rt.channels = 0;
@@ -351,6 +362,10 @@ impl IAudioProcessingObjectConfiguration_Impl for MidahApo_Impl {
             }
         }
         rt.section = Section::open();
+        if let Some(sec) = rt.section.as_ref() {
+            sec.ring.set_reader_caps(CAP_VOICE_REPLACE);
+        }
+        rt.up = Section::open_named(WINDOWS_MIC_UP_NAME);
         rt.last_retry_ms = now_ms();
         Ok(())
     }
@@ -359,6 +374,7 @@ impl IAudioProcessingObjectConfiguration_Impl for MidahApo_Impl {
         if let Ok(mut rt) = self.rt.try_borrow_mut() {
             rt.original = None;
             rt.section = None;
+            rt.up = None;
         }
         if let Some(r) = self.with_original(|o| unsafe { o.config.UnlockForProcess() }) {
             r?;
@@ -407,13 +423,20 @@ impl IAudioProcessingObjectRT_Impl for MidahApo_Impl {
             let now = now_ms();
             // The section is opened outside the real-time path; if it failed, try again now and
             // then, never every cycle.
-            if rt.section.is_none() && now.saturating_sub(rt.last_retry_ms) > 2_000 {
+            if (rt.section.is_none() || rt.up.is_none()) && now.saturating_sub(rt.last_retry_ms) > 2_000 {
                 rt.last_retry_ms = now;
-                rt.section = Section::open();
+                if rt.section.is_none() {
+                    rt.section = Section::open();
+                    if let Some(sec) = rt.section.as_ref() {
+                        sec.ring.set_reader_caps(CAP_VOICE_REPLACE);
+                    }
+                }
+                if rt.up.is_none() {
+                    rt.up = Section::open_named(WINDOWS_MIC_UP_NAME);
+                }
             }
             let channels = rt.channels;
-            let Rt { section, reader, .. } = &mut *rt;
-            let Some(section) = section.as_ref() else { return };
+            let Rt { section, reader, up, up_writer, .. } = &mut *rt;
             let frames = (*output).u32ValidFrameCount as usize;
             if frames == 0 {
                 return;
@@ -423,7 +446,20 @@ impl IAudioProcessingObjectRT_Impl for MidahApo_Impl {
             if was_silent {
                 out.fill(0.0);
             }
-            if reader.mix_into(&section.ring, out, channels, frames, now) {
+            // The app isolating the voice gets the raw microphone, only while it reads it.
+            if let Some(up) = up.as_ref() {
+                if up.ring.reader_alive(now, 1_000) {
+                    up_writer.write(&up.ring, out, channels);
+                }
+            }
+            let Some(section) = section.as_ref() else { return };
+            // While the app sends the isolated voice, it replaces the raw microphone. If the app
+            // stops, this lapses within VOICE_STALE_MS and the raw microphone comes back.
+            let replacing = section.ring.voice_active(now);
+            if replacing {
+                out.fill(0.0);
+            }
+            if reader.mix_into(&section.ring, out, channels, frames, now) || replacing {
                 for s in out.iter_mut() {
                     *s = s.clamp(-1.0, 1.0);
                 }

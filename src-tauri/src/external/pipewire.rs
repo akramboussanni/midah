@@ -58,6 +58,11 @@ struct Running {
     filter: Option<Child>,
     mic: String,
     previous_default: Option<String>,
+    /// Voice isolation: Midah records the mic itself and sends back the isolated voice.
+    isolate: bool,
+    /// Filter mode with isolation: Midah's own recording joins the filter's link group, so
+    /// WirePlumber doesn't route it through the filter it feeds.
+    link_group: Option<String>,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -221,11 +226,14 @@ fn wait_for_port(port: &str, timeout: Duration) -> bool {
 }
 
 /// Filter mode: a smart filter in front of `real`, fed by the mic and the sounds sink.
-fn start_filter(real: &str, label: &str) -> Result<(Vec<u32>, Child), String> {
+fn start_filter(real: &str, label: &str, isolate: bool) -> Result<(Vec<u32>, Child), String> {
     let modules = vec![mix_sink()?];
+    // With isolation the raw mic must not reach the filter: Midah records it and puts the
+    // isolated voice into the mix instead.
     let capture = format!(
-        "{{ node.name={} node.description=\"Midah input\" audio.position=[FL FR] }}",
-        FILTER_IN_NAME
+        "{{ node.name={} node.description=\"Midah input\" audio.position=[FL FR]{} }}",
+        FILTER_IN_NAME,
+        if isolate { " node.autoconnect=false" } else { "" }
     );
     let playback = format!(
         "{{ node.name={} node.description=\"{} (with Midah)\" media.class=Audio/Source audio.position=[FL FR] \
@@ -261,7 +269,7 @@ fn start_filter(real: &str, label: &str) -> Result<(Vec<u32>, Child), String> {
 }
 
 /// Virtual mic mode: "Midah Microphone" made of `real` plus the sounds.
-fn start_virtual(real: Option<&str>) -> Result<Vec<u32>, String> {
+fn start_virtual(real: Option<&str>, isolate: bool) -> Result<Vec<u32>, String> {
     let mut modules = vec![mix_sink()?];
     match load_module(&[
         "module-remap-source",
@@ -277,7 +285,7 @@ fn start_virtual(real: Option<&str>) -> Result<Vec<u32>, String> {
             return Err(format!("Couldn't create Midah Microphone: {}", e));
         }
     }
-    if let Some(real) = real {
+    if let Some(real) = real.filter(|_| !isolate) {
         match load_module(&[
             "module-loopback",
             &format!("source={}", real),
@@ -290,7 +298,7 @@ fn start_virtual(real: Option<&str>) -> Result<Vec<u32>, String> {
             Ok(m) => modules.push(m),
             Err(e) => warn!("Couldn't route {} into Midah Microphone: {}", real, e),
         }
-    } else {
+    } else if real.is_none() {
         warn!("No microphone found; Midah Microphone will carry sounds only");
     }
     if let Err(e) = pactl(&["set-default-source", SOURCE_NAME]) {
@@ -299,8 +307,42 @@ fn start_virtual(real: Option<&str>) -> Result<Vec<u32>, String> {
     Ok(modules)
 }
 
-/// Puts Midah's sounds into `mic` (or the current default mic).
+/// The link group pw-loopback gave the filter (pw-dump), for Midah's own recording.
+fn filter_link_group() -> Option<String> {
+    let out = Command::new("pw-dump").output().ok()?;
+    let all: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    all.as_array()?.iter().find_map(|o| {
+        let p = o.get("info")?.get("props")?;
+        if p.get("node.name")?.as_str()? == FILTER_NAME {
+            Some(p.get("node.link-group")?.as_str()?.to_string())
+        } else {
+            None
+        }
+    })
+}
+
+/// Where Midah records the real mic for voice isolation: the device and extra stream
+/// properties. None when isolation is off or nothing runs.
+pub fn voice_capture() -> Option<(String, Vec<String>)> {
+    let r = RUNNING.lock().unwrap();
+    let r = r.as_ref()?;
+    if !r.isolate || r.mic.is_empty() {
+        return None;
+    }
+    let mut props = Vec::new();
+    if let Some(g) = &r.link_group {
+        props.push(format!("node.link-group={}", g));
+    }
+    Some((r.mic.clone(), props))
+}
+
 pub fn start(mic: Option<String>) -> Result<(), String> {
+    start_with(mic, crate::audio::voice::enabled_setting())
+}
+
+/// Puts Midah's sounds into `mic` (or the current default mic); with `isolate`, the mic goes
+/// through Midah's voice isolation first.
+pub fn start_with(mic: Option<String>, isolate: bool) -> Result<(), String> {
     pipewire_running()?;
     let previous_default = match RUNNING.lock().unwrap().take() {
         Some(mut r) => {
@@ -326,7 +368,7 @@ pub fn start(mic: Option<String>) -> Result<(), String> {
     let modules = match (mode, real_mic.as_deref()) {
         (Mode::Filter, Some(real)) => {
             let label = sources.iter().find(|s| s.id == real).map(|s| s.label.clone()).unwrap_or_else(|| real.to_string());
-            match start_filter(real, &label) {
+            match start_filter(real, &label, isolate) {
                 Ok((m, child)) => {
                     filter = Some(child);
                     m
@@ -334,19 +376,31 @@ pub fn start(mic: Option<String>) -> Result<(), String> {
                 Err(e) => {
                     warn!("Filter mode failed ({}), using Midah Microphone instead", e);
                     mode = Mode::Virtual;
-                    start_virtual(Some(real))?
+                    start_virtual(Some(real), isolate)?
                 }
             }
         }
         _ => {
             mode = Mode::Virtual;
-            start_virtual(real_mic.as_deref())?
+            start_virtual(real_mic.as_deref(), isolate)?
         }
     };
 
     crate::audio::mic::mic_mixer().set_sink(Some(Box::new(crate::audio::mic::linux_sink::PipeSink::new(MIX_NAME))));
     info!("Midah is in the mic ({:?} mode, mic: {:?})", mode, real_mic);
-    *RUNNING.lock().unwrap() = Some(Running { mode, modules, filter, mic: real_mic.unwrap_or_default(), previous_default });
+    let link_group = if isolate && mode == Mode::Filter { filter_link_group() } else { None };
+    if isolate && mode == Mode::Filter && link_group.is_none() {
+        warn!("Couldn't find the filter's link group; voice isolation may loop");
+    }
+    *RUNNING.lock().unwrap() = Some(Running {
+        mode,
+        modules,
+        filter,
+        mic: real_mic.unwrap_or_default(),
+        previous_default,
+        isolate,
+        link_group,
+    });
     Ok(())
 }
 
@@ -508,5 +562,96 @@ mod tests {
 
         let _ = hum_player.kill();
         let _ = pactl(&["unload-module", &fake.to_string()]);
+    }
+
+    fn dump(path: &str, x: &[f32]) {
+        let bytes: Vec<u8> = x.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// Needs MIDAH_VOXLOCK_DIR (runtime, model, mix.f32) and MIDAH_TEST_OUT. Writes the two
+    /// recordings for analysis; checks here that the soundboard beep survives isolation.
+    #[test]
+    #[ignore]
+    fn voice_isolation_keeps_sounds_and_drops_other_voices() {
+        let vx = std::env::var("MIDAH_VOXLOCK_DIR").unwrap();
+        let out_dir = std::env::var("MIDAH_TEST_OUT").unwrap();
+        let mix: Vec<f32> = std::fs::read(format!("{vx}/mix.f32")).unwrap().chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("mix.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for _ in 0..2 {
+            for v in &mix {
+                w.write_sample((v.clamp(-1.0, 1.0) * 32000.0) as i16).unwrap();
+            }
+        }
+        w.finalize().unwrap();
+        let fake = load_module(&["module-null-sink", "media.class=Audio/Source/Virtual", "sink_name=fake_mic", "channel_map=front-left,front-right"]).unwrap();
+        pactl(&["set-default-source", "fake_mic"]).unwrap();
+
+        std::env::set_var("MIDAH_VOICE_ISOLATION", "1");
+        start_with(None, true).unwrap();
+        crate::audio::voice::start(None);
+        let t0 = std::time::Instant::now();
+        let mut player = Command::new("pw-play").args(["--target", "fake_mic", wav.to_str().unwrap()]).spawn().unwrap();
+        // A real mic has no player feeding it; pin the stand-in to the fake mic by port, away
+        // from wherever WirePlumber put it.
+        let pin = || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let links = String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout).to_string();
+            let mut cur = None;
+            for line in links.lines() {
+                if !line.starts_with(' ') {
+                    cur = line.strip_prefix("pw-play:").map(|p| format!("pw-play:{p}"));
+                } else if let (Some(src), Some(dst)) = (cur.as_ref(), line.trim().strip_prefix("|-> ")) {
+                    let _ = Command::new("pw-link").args(["-d", src, dst]).status();
+                }
+            }
+            let inputs = String::from_utf8_lossy(&Command::new("pw-link").arg("-i").output().unwrap().stdout).to_string();
+            for ch in ["FL", "FR"] {
+                if let Some(port) = inputs.lines().map(str::trim).find(|l| l.starts_with("fake_mic:") && l.ends_with(ch)) {
+                    let _ = Command::new("pw-link").args([&format!("pw-play:output_{ch}"), port]).status();
+                }
+            }
+        };
+        pin();
+        while crate::audio::voice::status().state != "on" {
+            if t0.elapsed().as_secs() >= 12 {
+                println!("{}", String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout));
+                println!("capture: {:?}", voice_capture());
+                panic!("isolation never came on: {:?}", crate::audio::voice::status());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        println!("isolation on after {:.1} s, mode {:?}", t0.elapsed().as_secs_f32(), running_mode());
+        let beep = dir.path().join("beep.wav");
+        tone_wav(&beep, 1000.0, 40.0);
+        crate::audio::mic::mic_mixer().play("beep", crate::audio::SymphoniaAudioSource::new(beep.to_str().unwrap(), 0.0).unwrap(), 0.3);
+        while t0.elapsed().as_secs_f32() < 6.0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        println!("{}", String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout));
+        let on = record("fake_mic", 7.0);
+        dump(&format!("{out_dir}/rec_on.f32"), &on);
+        let (_, beep_on, off_band) = strengths(&on);
+        println!("isolation on : 1 kHz (sound) {:.4}  700 Hz {:.4}", beep_on, off_band);
+
+        crate::audio::voice::stop();
+        std::env::set_var("MIDAH_VOICE_ISOLATION", "0");
+        start_with(None, false).unwrap();
+        pin();
+        crate::audio::mic::mic_mixer().play("beep", crate::audio::SymphoniaAudioSource::new(beep.to_str().unwrap(), 0.0).unwrap(), 0.3);
+        while t0.elapsed().as_secs_f32() < 26.0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let off = record("fake_mic", 7.0);
+        dump(&format!("{out_dir}/rec_off.f32"), &off);
+        let (_, beep_off, _) = strengths(&off);
+        println!("isolation off: 1 kHz (sound) {:.4}", beep_off);
+        stop();
+        let _ = player.kill();
+        let _ = pactl(&["unload-module", &fake.to_string()]);
+        assert!(beep_on > beep_off * 0.7, "the sound must not go through isolation ({beep_on} vs {beep_off})");
     }
 }

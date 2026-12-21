@@ -24,7 +24,7 @@ pub struct MicStatus {
 }
 
 /// Starts whatever the platform needs so sounds reach the mic. Called once at launch.
-pub fn start_on_launch() {
+pub fn start_on_launch(app: tauri::AppHandle) {
     #[cfg(target_os = "windows")]
     {
         crate::audio::mic::mic_mixer().set_sink(Some(Box::new(crate::audio::mic::windows_sink::SectionSink::new())));
@@ -40,10 +40,12 @@ pub fn start_on_launch() {
         }
     }
     crate::audio::mic::log_sink_change(std::env::consts::OS);
+    crate::audio::voice::start(Some(app));
 }
 
 /// Undo anything that shouldn't outlive the app.
 pub fn shutdown() {
+    crate::audio::voice::stop();
     #[cfg(target_os = "linux")]
     crate::external::pipewire::stop();
 }
