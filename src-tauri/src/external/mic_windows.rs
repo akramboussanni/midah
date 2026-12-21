@@ -36,8 +36,12 @@ pub const CLSID: &str = "{8F3C2A61-5B7D-4E19-A6C4-3D2E9B71F0A5}";
 const IID_AUDIO_PROCESSING_OBJECT: &str = "{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}";
 /// PKEY_FX_EndpointEffectClsid
 const FX_EFX: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
-/// PKEY_CompositeFX_EndpointEffectClsid (REG_MULTI_SZ, Windows 11 drivers)
-const FX_COMPOSITE_EFX: &str = "{d3993a3f-99c2-4402-b5ec-a92a0367664b},15";
+/// PKEY_CompositeFX_StreamEffectClsid / ModeEffectClsid / EndpointEffectClsid (REG_MULTI_SZ).
+/// Newer drivers (Realtek on Windows 11, for one) list their effects here instead of in the
+/// single-CLSID slots, and an endpoint must not mix the two kinds.
+const FX_COMPOSITE_SFX: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13";
+const FX_COMPOSITE_MFX: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},14";
+const FX_COMPOSITE_EFX: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15";
 /// PKEY_AudioEndpoint_Disable_SysFx: 0 means "audio enhancements" are on, which effects need.
 const DISABLE_SYSFX: &str = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
 const CAPTURE_KEY: &str = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture";
@@ -342,12 +346,18 @@ fn install(endpoint_id: &str, dll_src: &Path) -> Result<(), String> {
             set_sz(&backup, "saved", "1")?;
         }
 
-        if let Some(mut list) = get_multi_sz(&fx, FX_COMPOSITE_EFX) {
+        if uses_composite(&fx) {
             // Windows runs every effect in the list in order; Midah goes last, after the driver's.
+            let mut list = get_multi_sz(&fx, FX_COMPOSITE_EFX).unwrap_or_default();
             if !list.iter().any(|c| same_clsid(c, CLSID)) {
                 list.push(CLSID.to_string());
                 set_multi_sz(&fx, FX_COMPOSITE_EFX, &list)?;
             }
+            // Midah 1.4.0 put itself in the single slot on these drivers, which silenced the mic.
+            if get_sz(&fx, FX_EFX).map_or(false, |v| same_clsid(&v, CLSID)) {
+                delete_value(&fx, FX_EFX)?;
+            }
+            let _ = delete_value(&chain, &guid);
         } else {
             if let Some(orig) = get_sz(&backup, "efx").filter(|v| v != NONE_MARK) {
                 set_sz(&chain, &guid, &orig)?;
@@ -361,6 +371,11 @@ fn install(endpoint_id: &str, dll_src: &Path) -> Result<(), String> {
     result
 }
 
+/// The driver lists its effects (any composite key), so Midah must join the list.
+fn uses_composite(fx: &Key) -> bool {
+    [FX_COMPOSITE_SFX, FX_COMPOSITE_MFX, FX_COMPOSITE_EFX].iter().any(|k| get_raw(fx, k).is_some())
+}
+
 fn uninstall(endpoint_id: &str) -> Result<(), String> {
     enable_privilege("SeBackupPrivilege")?;
     enable_privilege("SeRestorePrivilege")?;
@@ -369,8 +384,14 @@ fn uninstall(endpoint_id: &str) -> Result<(), String> {
     let backup = open_read(HKEY_LOCAL_MACHINE, &format!("{}\\{}", BACKUP_KEY, guid));
 
     if let Some(mut list) = get_multi_sz(&fx, FX_COMPOSITE_EFX) {
-        list.retain(|c| !same_clsid(c, CLSID));
-        set_multi_sz(&fx, FX_COMPOSITE_EFX, &list)?;
+        if list.iter().any(|c| same_clsid(c, CLSID)) {
+            list.retain(|c| !same_clsid(c, CLSID));
+            if list.is_empty() {
+                delete_value(&fx, FX_COMPOSITE_EFX)?;
+            } else {
+                set_multi_sz(&fx, FX_COMPOSITE_EFX, &list)?;
+            }
+        }
     }
     if get_sz(&fx, FX_EFX).map_or(false, |v| same_clsid(&v, CLSID)) {
         match backup.as_ref().and_then(|b| get_sz(b, "efx")).filter(|v| v != NONE_MARK) {
