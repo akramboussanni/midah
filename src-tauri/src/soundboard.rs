@@ -120,8 +120,7 @@ pub async fn play_sound(id: String, state: tauri::State<'_, std::sync::Mutex<aud
         .await
         .map_err(|e| e.to_string())?;
 
-    let start_position = sound.start_position.unwrap_or(0.0);
-    state.lock().unwrap().set_playback_position(&id, start_position);
+    let _ = &state;
 
     info!("Playing sound: {} (start: {:?}, volume: {})", sound.name, sound.start_position, sound.volume);
     Ok(())
@@ -131,7 +130,7 @@ pub async fn play_sound(id: String, state: tauri::State<'_, std::sync::Mutex<aud
 pub async fn stop_sound(id: String, state: tauri::State<'_, std::sync::Mutex<audio::AudioManager>>) -> Result<(), String> {
     let id_clone = id.clone();
     crate::audio::stop_sound_command(id.clone()).await?;
-    state.lock().unwrap().clear_playback_position(&id);
+    let _ = &state;
     info!("Stopped sound with id: {}", id_clone);
     Ok(())
 }

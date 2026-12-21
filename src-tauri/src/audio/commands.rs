@@ -16,14 +16,7 @@ pub async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
                     .map(|d| d.name().unwrap_or_default() == name)
                     .unwrap_or(false);
                 
-                let device_type = if name.to_lowercase().contains("cable") || 
-                                    name.to_lowercase().contains("vb-audio") || 
-                                    name.to_lowercase().contains("virtual") || 
-                                    name.to_lowercase().contains("vb-cable") {
-                    "virtual".to_string()
-                } else {
-                    "output".to_string()
-                };
+                let device_type = "output".to_string();
                 
                 audio_devices.push(AudioDevice { 
                     name, 
@@ -46,14 +39,6 @@ pub async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
         }
         Ok(audio_devices)
     }).await.unwrap()
-}
-
-#[tauri::command]
-pub async fn set_virtual_device(device_name: String) -> Result<(), String> {
-    let manager = get_audio_manager();
-    manager
-        .set_virtual_device(&device_name)
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -101,32 +86,6 @@ pub async fn set_output_volume(volume: f32) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_input_volume() -> Result<f32, String> {
-    let manager = get_audio_manager();
-    Ok(manager.get_input_volume())
-}
-
-#[tauri::command]
-pub async fn set_input_volume(volume: f32) -> Result<(), String> {
-    let manager = get_audio_manager();
-    manager
-        .set_input_volume(volume)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn start_input_capture() -> Result<(), String> {
-    let manager = get_audio_manager();
-    manager.start_input_capture().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn stop_input_capture() -> Result<(), String> {
-    let manager = get_audio_manager();
-    manager.stop_input_capture().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 pub async fn list_all_devices() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let host = cpal::default_host();
@@ -150,9 +109,6 @@ pub async fn list_all_devices() -> Result<String, String> {
 pub async fn get_audio_status() -> Result<String, String> {
     let manager = get_audio_manager();
     
-    let virtual_device = manager.get_virtual_device()
-        .and_then(|d| d.name().ok())
-        .unwrap_or_else(|| "None".to_string());
     let output_device = manager.get_output_device()
         .and_then(|d| d.name().ok())
         .unwrap_or_else(|| "None".to_string());
@@ -161,8 +117,8 @@ pub async fn get_audio_status() -> Result<String, String> {
     let output_volume = manager.get_output_volume();
     
     let status = format!(
-        "Virtual Device: {} (Volume: {:.2})\nOutput Device: {} (Volume: {:.2})",
-        virtual_device, virtual_volume, output_device, output_volume
+        "Mic sound volume: {:.2}\nOutput Device: {} (Volume: {:.2})",
+        virtual_volume, output_device, output_volume
     );
     
     Ok(status)

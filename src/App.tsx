@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Search, Plus, Code, Music, StopCircle, X, HelpCircle, ListMusic, ChevronDown, ChevronRight } from 'lucide-react';
-import { TabType, AudioDevice, Hotkey } from './types';
+import { Search, Plus, Code, Music, StopCircle, X, ListMusic, ChevronDown, ChevronRight } from 'lucide-react';
+import { TabType, Hotkey } from './types';
 import { useAudio } from './hooks/useAudio';
 import { useSounds } from './hooks/useSounds';
 import { useHotkeys } from './hooks/useHotkeys';
@@ -18,6 +18,7 @@ import { HotkeyInput } from './components/HotkeyInput';
 import { HotkeySetting } from './components/HotkeySetting';
 import { listen } from '@tauri-apps/api/event';
 import { PlayingDrawer } from './components/PlayingDrawer';
+import { MicSettings } from './components/MicSettings';
 
 
 
@@ -27,34 +28,19 @@ function App() {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
   const [concurrentAudio, setConcurrentAudio] = useState(true);
-  const [youtubeApiKey, setYoutubeApiKey] = useState('');
-  const [isLoadingApiKey, setIsLoadingApiKey] = useState(false);
-  const [apiKeyStatus, setApiKeyStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [showVbCablePrompt, setShowVbCablePrompt] = useState(false);
-  const [vbCableInstallPressed, setVbCableInstallPressed] = useState(false);
   const [showAllOutputDevices, setShowAllOutputDevices] = useState(false);
   const [dbCategories, setDbCategories] = useState<string[]>([]);
   const [settingsTab, setSettingsTab] = useState<'devices' | 'general' | 'hotkeys'>('devices');
   const [showHelpDialog, setShowHelpDialog] = useState(false);
-  const [showCaptureInfoDialog, setShowCaptureInfoDialog] = useState(false);
   const [isPlayingDrawerOpen, setIsPlayingDrawerOpen] = useState(false);
   const [openOutputSettings, setOpenOutputSettings] = useState(false);
-  const [openInputSettings, setOpenInputSettings] = useState(false);
-  const [openVirtualSettings, setOpenVirtualSettings] = useState(false);
   const { view: currentView, updateView: setCurrentView, isLoading: viewLoading } = useViewPreference();
 
   const {
-    audioDevices,
-    getVirtualDevices,
     getOutputDevices,
-    selectedVirtualDevice,
     selectedOutputDevice,
-    selectedInputDevice,
     virtualVolume,
     outputVolume,
-    inputVolume,
-    isInputCapturing,
     playingSounds,
     localOnlySounds,
     handlePlaySound,
@@ -64,12 +50,14 @@ function App() {
     getPlaybackPosition,
     handleVirtualVolumeChange,
     handleOutputVolumeChange,
-    handleInputVolumeChange,
-    handleVirtualDeviceChange,
     handleOutputDeviceChange,
-    handleInputDeviceChange,
-    handleToggleInputCapture,
     debugAudioStatus,
+    micStatus,
+    micBusy,
+    micError,
+    loadMicStatus,
+    enableMic,
+    disableMic,
   } = useAudio(showAllOutputDevices);
 
   const {
@@ -133,37 +121,10 @@ function App() {
 
   (window as any).debugAudioStatus = debugAudioStatus;
 
-  const loadYoutubeApiKey = async () => {
-    setIsLoadingApiKey(true);
-    try {
-      const apiKey = await invoke<string | null>('get_youtube_api_key');
-      setYoutubeApiKey(apiKey || '');
-    } catch (error) {
-      console.error('Failed to load YouTube API key:', error);
-    } finally {
-      setIsLoadingApiKey(false);
-    }
-  };
-
-  const saveYoutubeApiKey = async () => {
-    setApiKeyStatus('saving');
-    try {
-      await invoke('update_youtube_api_key', { apiKey: youtubeApiKey });
-      setApiKeyStatus('success');
-      setTimeout(() => setApiKeyStatus('idle'), 3000);
-    } catch (error) {
-      console.error('Failed to save YouTube API key:', error);
-      setApiKeyStatus('error');
-      setTimeout(() => setApiKeyStatus('idle'), 3000);
-    }
-  };
-
   const handleTabChange = (tab: TabType) => {
     setActiveTab(tab);
     if (tab === 'settings') {
-      if (!youtubeApiKey && !isLoadingApiKey) {
-        loadYoutubeApiKey();
-      }
+      loadMicStatus();
       if (settingsTab === 'hotkeys') {
         reloadHotkeyBindings();
       }
@@ -171,7 +132,6 @@ function App() {
   };
 
   useEffect(() => {
-    loadYoutubeApiKey();
     loadConcurrentAudioSetting();
     loadShowAllOutputDevicesSetting();
     loadCategories();
@@ -197,25 +157,6 @@ function App() {
 
 
 
-  useEffect(() => {
-    const checkForVirtualDevices = async () => {
-      try {
-        const allDevices = await invoke<AudioDevice[]>('get_audio_devices');
-        const virtualDevices = allDevices.filter(d => d.device_type === 'virtual');
-        
-        if (virtualDevices.length === 0 && !showVbCablePrompt && !showAllOutputDevices) {
-          setShowVbCablePrompt(true);
-        } else if (virtualDevices.length > 0) {
-          setVbCableInstallPressed(false);
-          setShowVbCablePrompt(false);
-        }
-      } catch (error) {
-        console.error('Failed to check for virtual devices:', error);
-      }
-    };
-    
-    checkForVirtualDevices();
-  }, [audioDevices, showVbCablePrompt, showAllOutputDevices]);
 
   const loadCategories = async () => {
     try {
@@ -341,75 +282,8 @@ function App() {
           outputVolume={outputVolume}
           onVirtualVolumeChange={handleVirtualVolumeChange}
           onOutputVolumeChange={handleOutputVolumeChange}
-          onStopAllSounds={handleStopAllSounds}
         />
         
-        {showVbCablePrompt && (
-          <div className="bg-yellow-900/20 border border-yellow-800 rounded-lg p-4 mx-6 mt-4">
-            <div className="flex items-start space-x-3">
-              <Music className="h-5 w-5 text-yellow-400 mt-0.5 flex-shrink-0" />
-              <div className="flex-1">
-                {!vbCableInstallPressed ? (
-                  <>
-                    <h3 className="text-yellow-400 font-medium mb-1">Virtual Audio Device Required</h3>
-                    <p className="text-yellow-300 text-sm mb-3">
-                      No virtual audio device (like VB-Cable) was detected. This is required for the soundboard to work properly.
-                    </p>
-                    <div className="flex items-center space-x-4 mb-3">
-                      <label className="flex items-center space-x-2">
-                        <input
-                          type="checkbox"
-                          checked={showAllOutputDevices}
-                          onChange={(e) => handleShowAllOutputDevicesChange(e.target.checked)}
-                          className="rounded border-gray-600 bg-gray-700 text-yellow-400 focus:ring-yellow-500"
-                        />
-                        <span className="text-yellow-300 text-sm">Show all output devices</span>
-                      </label>
-                    </div>
-                    <div className="flex space-x-2">
-                      <button
-                        onClick={async () => {
-                          try {
-                            setVbCableInstallPressed(true);
-                            await invoke('install_virtual_cable');
-                          } catch (error) {
-                            console.error('Failed to install VB-Cable:', error);
-                            alert(`Failed to install VB-Cable: ${error}`);
-                            setVbCableInstallPressed(false);
-                          }
-                        }}
-                        className="bg-yellow-600 hover:bg-yellow-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
-                      >
-                        Install VB-Cable
-                      </button>
-                      <button
-                        onClick={() => setShowVbCablePrompt(false)}
-                        className="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <h3 className="text-yellow-400 font-medium mb-1">VB-Cable Installation Complete</h3>
-                    <p className="text-yellow-300 text-sm mb-3">
-                      If you installed VB-Cable, you may need to restart your computer for the virtual audio device to be detected. Please restart your computer and reopen the app.
-                    </p>
-                    <div className="flex space-x-2">
-                      <button
-                        onClick={() => setShowVbCablePrompt(false)}
-                        className="bg-gray-600 hover:bg-gray-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
         
       <Navigation activeTab={activeTab} onTabChange={handleTabChange} />
 
@@ -471,7 +345,7 @@ function App() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {!isInputCapturing && (
+                    {micStatus && !micStatus.active && (
                       <button
                         onClick={() => setShowHelpDialog(true)}
                         className="text-xs text-gray-400 hover:text-gray-200 font-mono mr-3"
@@ -584,36 +458,10 @@ function App() {
             </div>
           )}
 
-          {showCaptureInfoDialog && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center">
-              <div className="absolute inset-0 bg-black/70" onClick={() => setShowCaptureInfoDialog(false)}></div>
-              <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-mono font-semibold">Capture Input</h3>
-                  <button onClick={() => setShowCaptureInfoDialog(false)} className="text-gray-400 hover:text-gray-200">
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-                <p className="text-sm text-gray-300 font-mono">
-                  When enabled, your microphone is routed to the selected virtual output so other apps can hear you.
-                </p>
-                <p className="text-sm text-gray-400 font-mono">
-                  Use Input Volume to control mic gain into the virtual output. Virtual Volume also affects the final level.
-                </p>
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    onClick={() => setShowCaptureInfoDialog(false)}
-                    className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
-                  >Got it</button>
-                </div>
-              </div>
-            </div>
-          )}
-
           {activeTab === 'youtube' && (
             <div className="container mx-auto px-6 py-8">
               <div className="space-y-8 fade-in">
-                <YouTubeSearch hasApiKey={!!youtubeApiKey} onSoundAdded={loadSounds} />
+                <YouTubeSearch onSoundAdded={loadSounds} />
               </div>
             </div>
           )}
@@ -623,16 +471,16 @@ function App() {
               <div className="absolute inset-0 bg-black/70" onClick={() => setShowHelpDialog(false)}></div>
               <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-mono font-semibold">Enable mic routing</h3>
+                  <h3 className="text-lg font-mono font-semibold">Play sounds through your mic</h3>
                   <button onClick={() => setShowHelpDialog(false)} className="text-gray-400 hover:text-gray-200">
                     <X className="h-5 w-5" />
                   </button>
                 </div>
-                <p className="text-sm text-gray-300 font-mono">Turn on Capture Input to route your microphone to the virtual output.</p>
+                <p className="text-sm text-gray-300 font-mono">Sounds aren't reaching a microphone yet.</p>
                 <ol className="list-decimal list-inside text-sm text-gray-300 font-mono space-y-1">
                   <li>Go to Settings → Devices.</li>
-                  <li>Select your microphone under Input Device.</li>
-                  <li>Toggle “Capture Input?” on and adjust Input Volume.</li>
+                  <li>Under Microphone, pick the mic you talk into.</li>
+                  <li>Press the button below it.</li>
                 </ol>
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
@@ -703,135 +551,19 @@ function App() {
                       </div>
                     )}
                   </div>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-mono font-semibold">Input Device</h3>
-                      <button onClick={() => setOpenInputSettings(v => !v)} className="p-1 rounded hover:bg-gray-800">
-                        {openInputSettings ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
-                      </button>
-                    </div>
-                    {openInputSettings && (
-                      <div className="space-y-4 mt-4">
-                        <div className="flex items-center justify-between py-2">
-                          <span className="font-mono text-sm text-gray-300">Select Input Device</span>
-                          <select
-                            value={selectedInputDevice}
-                            onChange={e => handleInputDeviceChange(e.target.value)}
-                            className="rounded border-gray-600 bg-gray-700 text-white px-2 py-1"
-                          >
-                            {audioDevices.filter(d => d.device_type === 'input').map(device => (
-                              <option key={device.name} value={device.name}>{device.name}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="py-2">
-                          <label className="block font-mono text-sm text-gray-300 mb-1">Input Volume</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.01}
-                              value={inputVolume}
-                              onChange={e => handleInputVolumeChange(parseFloat(e.target.value))}
-                              className="w-full accent-white h-2 rounded-lg appearance-none bg-white/20 focus:outline-none focus:ring-2 focus:ring-gray-500"
-                              style={{ accentColor: 'white' }}
-                            />
-                            <span className="font-mono text-xs text-gray-100 min-w-[32px] text-right">{Math.round(inputVolume * 100)}%</span>
-                          </div>
-                        </div>
-                        <label className="flex items-center space-x-2">
-                          <input
-                            type="checkbox"
-                            checked={isInputCapturing}
-                            onChange={e => handleToggleInputCapture(e.target.checked)}
-                            className="rounded border-gray-600 bg-gray-700 text-gray-300 focus:ring-gray-500"
-                          />
-                          <span className="text-gray-300 text-sm font-mono">Capture Input?</span>
-                          <button
-                            type="button"
-                            onClick={() => setShowCaptureInfoDialog(true)}
-                            className="inline-flex items-center justify-center p-1 rounded hover:bg-gray-700"
-                            title="What does this do?"
-                          >
-                            <HelpCircle className="h-4 w-4 text-gray-400 hover:text-gray-200" />
-                          </button>
-                        </label>
-                      </div>
-                    )}
-                  </div>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800 mb-6">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-mono font-semibold">Virtual Device</h3>
-                      <button onClick={() => setOpenVirtualSettings(v => !v)} className="p-1 rounded hover:bg-gray-800">
-                        {openVirtualSettings ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
-                      </button>
-                    </div>
-                    {openVirtualSettings && (
-                      <div className="space-y-4 mt-4">
-                        <div className="flex items-center justify-between py-2">
-                          <span className="font-mono text-sm text-gray-300">Select Virtual Device</span>
-                          <select
-                            value={selectedVirtualDevice}
-                            onChange={e => handleVirtualDeviceChange(e.target.value)}
-                            className="rounded border-gray-600 bg-gray-700 text-white px-2 py-1"
-                          >
-                            {getVirtualDevices().map(device => (
-                              <option key={device.name} value={device.name}>{device.name}</option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="py-2">
-                          <label className="block font-mono text-sm text-gray-300 mb-1">Virtual Volume</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.01}
-                              value={virtualVolume}
-                              onChange={e => handleVirtualVolumeChange(parseFloat(e.target.value))}
-                              className="w-full accent-white h-2 rounded-lg appearance-none bg-white/20 focus:outline-none focus:ring-2 focus:ring-gray-500"
-                              style={{ accentColor: 'white' }}
-                            />
-                            <span className="font-mono text-xs text-gray-100 min-w-[32px] text-right">{Math.round(virtualVolume * 100)}%</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <MicSettings
+                    status={micStatus}
+                    busy={micBusy}
+                    error={micError}
+                    micVolume={virtualVolume}
+                    onMicVolumeChange={handleVirtualVolumeChange}
+                    onEnable={enableMic}
+                    onDisable={disableMic}
+                  />
                 </>
               )}
               {settingsTab === 'general' && (
                 <>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800 space-y-4">
-                    <h3 className="text-lg font-mono font-semibold mb-2">YouTube API Key</h3>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type={showApiKey ? 'text' : 'password'}
-                        value={youtubeApiKey}
-                        onChange={e => setYoutubeApiKey(e.target.value)}
-                        className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded font-mono"
-                        placeholder="Enter YouTube API Key"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowApiKey(!showApiKey)}
-                        className="text-xs text-gray-400 hover:text-gray-300"
-                      >
-                        {showApiKey ? 'Hide' : 'Show'}
-                      </button>
-                      <button
-                        onClick={saveYoutubeApiKey}
-                        disabled={isLoadingApiKey || apiKeyStatus === 'saving'}
-                        className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
-                      >
-                        Save
-                      </button>
-                    </div>
-                    {apiKeyStatus === 'success' && <span className="text-green-400 text-xs font-mono">Saved!</span>}
-                    {apiKeyStatus === 'error' && <span className="text-red-400 text-xs font-mono">Failed to save</span>}
-                  </div>
                   <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800 space-y-4">
                     <h3 className="text-lg font-mono font-semibold mb-2">General Settings</h3>
                     <div className="flex flex-col gap-3">

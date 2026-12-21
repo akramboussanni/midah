@@ -11,7 +11,6 @@ use std::{
 };
 use tempfile::tempdir;
 use tracing::{error, info, warn};
-use crate::database;
 use crate::dependencies::{DependencyManager, DependencyType};
 use tauri_plugin_shell::ShellExt;
 use tauri::Emitter;
@@ -46,27 +45,38 @@ pub struct DownloadProgress {
     pub total_bytes: Option<u64>,
 }
 
+/// YouTube search without an API key.
+///
+/// Searches go to InnerTube, the endpoint youtube.com itself calls when you search; it needs no
+/// key. If YouTube changes it and parsing comes back empty, search falls back to yt-dlp's
+/// `ytsearch`, which Midah already ships for downloads.
 pub struct YouTubeService {
-    api_key: String,
     client: Client,
 }
 
+const INNERTUBE_SEARCH: &str = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false";
+const INNERTUBE_CLIENT_VERSION: &str = "2.20241210.01.00";
+/// Search filter "Type: Video".
+const VIDEOS_ONLY: &str = "EgIQAQ%3D%3D";
+
 impl YouTubeService {
-    pub fn new(api_key: String) -> Self {
+    pub fn new() -> Self {
         let client = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(20))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
             .build()
             .unwrap_or_default();
-
-        Self { api_key, client }
+        Self { client }
     }
 
     pub fn extract_video_id(url: &str) -> Option<String> {
         let patterns = [
-            r"youtube\.com/watch\?v=([a-zA-Z0-9_-]{11})",
+            r"youtube\.com/watch\?(?:.*&)?v=([a-zA-Z0-9_-]{11})",
             r"youtu\.be/([a-zA-Z0-9_-]{11})",
             r"youtube\.com/embed/([a-zA-Z0-9_-]{11})",
             r"youtube\.com/v/([a-zA-Z0-9_-]{11})",
+            r"youtube\.com/shorts/([a-zA-Z0-9_-]{11})",
+            r"youtube\.com/live/([a-zA-Z0-9_-]{11})",
         ];
 
         for pattern in &patterns {
@@ -83,145 +93,103 @@ impl YouTubeService {
     pub async fn get_video_info_by_url(&self, url: &str) -> Result<VideoInfo> {
         let video_id = Self::extract_video_id(url)
             .ok_or_else(|| anyhow::anyhow!("Could not extract video ID from URL"))?;
-        
         self.get_video_details(&video_id).await
     }
 
-    pub async fn search_videos(&self, query: &str, max_results: u32, page_token: Option<&str>) -> Result<SearchResult> {
-        let url = "https://www.googleapis.com/youtube/v3/search";
-        
-        let max_results_str = max_results.to_string();
-        let mut query_params = vec![
-            ("part", "snippet"),
-            ("q", query),
-            ("type", "video"),
-            ("maxResults", &max_results_str),
-            ("key", &self.api_key),
-        ];
-        
-        if let Some(token) = page_token {
-            query_params.push(("pageToken", token));
-        }
-        
-        let response = self.client
-            .get(url)
-            .query(&query_params)
+    pub async fn search_videos(&self, query: &str, page_token: Option<&str>) -> Result<SearchResult> {
+        let context = serde_json::json!({
+            "client": { "clientName": "WEB", "clientVersion": INNERTUBE_CLIENT_VERSION, "hl": "en", "gl": "US" }
+        });
+        let body = match page_token {
+            Some(token) => serde_json::json!({ "context": context, "continuation": token }),
+            None => serde_json::json!({
+                "context": context,
+                "query": query,
+                "params": urlencoding_decode(VIDEOS_ONLY),
+            }),
+        };
+        let response = self
+            .client
+            .post(INNERTUBE_SEARCH)
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", INNERTUBE_CLIENT_VERSION)
+            .header("Origin", "https://www.youtube.com")
+            .json(&body)
             .send()
             .await
-            .context("Failed to search YouTube videos")?;
-
+            .context("Failed to search YouTube")?;
         if !response.status().is_success() {
-            let error_text = response.text().await?;
-            error!("YouTube API error: {}", error_text);
-            return Err(anyhow::anyhow!("YouTube API error: {}", error_text));
+            return Err(anyhow::anyhow!("YouTube search failed ({})", response.status()));
         }
-
-        let search_response: serde_json::Value = response.json().await?;
-        
-        let items = search_response["items"]
-            .as_array()
-            .context("No items in search response")?;
-
-        let mut videos = Vec::new();
-        for item in items {
-            let video_id = item["id"]["videoId"]
-                .as_str()
-                .context("No video ID in item")?;
-            
-            let snippet = &item["snippet"];
-            let published_at = DateTime::parse_from_rfc3339(
-                snippet["publishedAt"].as_str().unwrap_or("")
-            ).unwrap_or_else(|_| Utc::now().into());
-
-            let video_details = self.get_video_details(video_id).await;
-            let duration = video_details.ok().and_then(|v| v.duration);
-
-            let video_info = VideoInfo {
-                id: video_id.to_string(),
-                title: snippet["title"].as_str().unwrap_or("").to_string(),
-                description: snippet["description"].as_str().unwrap_or("").to_string(),
-                duration,
-                thumbnail: snippet["thumbnails"]["medium"]["url"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string(),
-                channel_title: snippet["channelTitle"].as_str().unwrap_or("").to_string(),
-                published_at: published_at.into(),
-                view_count: None,
-            };
-
-            videos.push(video_info);
-        }
-
-        let next_page_token = search_response["nextPageToken"]
-            .as_str()
-            .map(|s| s.to_string());
-
-        Ok(SearchResult {
-            videos,
-            next_page_token,
-        })
+        let json: serde_json::Value = response.json().await?;
+        Ok(parse_innertube_search(&json))
     }
 
     pub async fn get_video_details(&self, video_id: &str) -> Result<VideoInfo> {
-        let url = "https://www.googleapis.com/youtube/v3/videos";
-        
-        let response = self.client
-            .get(url)
-            .query(&[
-                ("part", "snippet,contentDetails,statistics"),
-                ("id", video_id),
-                ("key", &self.api_key),
-            ])
+        // oEmbed is public and keyless; it has no duration, which the card treats as optional.
+        let watch = format!("https://www.youtube.com/watch?v={}", video_id);
+        let response = self
+            .client
+            .get("https://www.youtube.com/oembed")
+            .query(&[("url", watch.as_str()), ("format", "json")])
             .send()
             .await
             .context("Failed to get video details")?;
-
         if !response.status().is_success() {
-            let error_text = response.text().await?;
-            error!("YouTube API error: {}", error_text);
-            return Err(anyhow::anyhow!("YouTube API error: {}", error_text));
+            return Err(anyhow::anyhow!("Video not found or not embeddable ({})", response.status()));
         }
-
-        let video_response: serde_json::Value = response.json().await?;
-        
-        let item = video_response["items"]
-            .as_array()
-            .and_then(|arr| arr.first())
-            .context("No video found")?;
-
-        let snippet = &item["snippet"];
-        let content_details = &item["contentDetails"];
-        let statistics = &item["statistics"];
-
-        let published_at = DateTime::parse_from_rfc3339(
-            snippet["publishedAt"].as_str().unwrap_or("")
-        ).unwrap_or_else(|_| Utc::now().into());
-
-        let duration = content_details["duration"]
-            .as_str()
-            .map(|d| parse_duration(d).unwrap_or_default());
-
-        let view_count = statistics["viewCount"]
-            .as_str()
-            .and_then(|s| s.parse::<u64>().ok());
-
+        let o: serde_json::Value = response.json().await?;
         Ok(VideoInfo {
             id: video_id.to_string(),
-            title: snippet["title"].as_str().unwrap_or("").to_string(),
-            description: snippet["description"].as_str().unwrap_or("").to_string(),
-            duration,
-            thumbnail: snippet["thumbnails"]["medium"]["url"]
-                .as_str()
-                .unwrap_or("")
-                .to_string(),
-            channel_title: snippet["channelTitle"].as_str().unwrap_or("").to_string(),
-            published_at: published_at.into(),
-            view_count,
+            title: o["title"].as_str().unwrap_or("").to_string(),
+            description: String::new(),
+            duration: None,
+            thumbnail: format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", video_id),
+            channel_title: o["author_name"].as_str().unwrap_or("").to_string(),
+            published_at: Utc::now(),
+            view_count: None,
         })
     }
 
-
+    /// Fallback search through yt-dlp. No paging.
+    pub async fn search_with_ytdlp(&self, app: &tauri::AppHandle, query: &str, max_results: u32) -> Result<SearchResult> {
+        let dep_manager = DependencyManager::new().context("Failed to initialize dependency manager")?;
+        let yt_dlp_path = dep_manager.ensure_dependency(app, DependencyType::YtDlp).await?;
+        let target = format!("ytsearch{}:{}", max_results.clamp(1, 50), query);
+        let path = yt_dlp_path.to_string_lossy().to_string();
+        let out = crate::external::shell::call_shell_process(
+            app,
+            &path,
+            &["--flat-playlist", "--dump-single-json", "--no-warnings", &target],
+            None,
+            60,
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+        let json: serde_json::Value = serde_json::from_str(&out.stdout).context("yt-dlp gave no results")?;
+        let videos = json["entries"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|e| {
+                        let id = e["id"].as_str()?.to_string();
+                        Some(VideoInfo {
+                            title: e["title"].as_str().unwrap_or("").to_string(),
+                            description: e["description"].as_str().unwrap_or("").to_string(),
+                            duration: e["duration"].as_f64().map(|d| format_seconds(d as u64)),
+                            thumbnail: format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", id),
+                            channel_title: e["channel"].as_str().or(e["uploader"].as_str()).unwrap_or("").to_string(),
+                            published_at: Utc::now(),
+                            view_count: e["view_count"].as_u64(),
+                            id,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(SearchResult { videos, next_page_token: None })
+    }
 
     pub async fn download_video_with_progress(
         &self,
@@ -407,98 +375,125 @@ impl YouTubeService {
     }
 }
 
-fn parse_duration(duration: &str) -> Result<String> { //iso8601
-    let duration = duration.trim_start_matches("PT");
-    
-    let mut hours = 0;
-    let mut minutes = 0;
-    let mut seconds = 0;
-    
-    if let Some(h_pos) = duration.find('H') {
-        hours = duration[..h_pos].parse::<u32>()?;
+fn urlencoding_decode(s: &str) -> String {
+    s.replace("%3D", "=")
+}
+
+fn format_seconds(total: u64) -> String {
+    let (h, m, sec) = (total / 3600, (total % 3600) / 60, total % 60);
+    if h > 0 { format!("{}:{:02}:{:02}", h, m, sec) } else { format!("{}:{:02}", m, sec) }
+}
+
+fn text_of(v: &serde_json::Value) -> String {
+    if let Some(s) = v["simpleText"].as_str() {
+        return s.to_string();
     }
-    
-    if let Some(m_pos) = duration.find('M') {
-        let start = if duration.contains('H') { 
-            duration.find('H').unwrap() + 1 
-        } else { 
-            0 
-        };
-        minutes = duration[start..m_pos].parse::<u32>()?;
+    v["runs"]
+        .as_array()
+        .map(|runs| runs.iter().filter_map(|r| r["text"].as_str()).collect::<String>())
+        .unwrap_or_default()
+}
+
+/// "1,234,567 views" -> 1234567
+fn parse_views(s: &str) -> Option<u64> {
+    let digits: String = s.chars().take_while(|c| !c.is_alphabetic()).filter(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+/// "3 years ago" -> roughly that long before now.
+fn parse_relative_date(s: &str) -> DateTime<Utc> {
+    let s = s.to_lowercase();
+    let n: i64 = s.split_whitespace().find_map(|w| w.parse().ok()).unwrap_or(0);
+    let days = if s.contains("year") { n * 365 } else if s.contains("month") { n * 30 } else if s.contains("week") { n * 7 } else if s.contains("day") { n } else { 0 };
+    let hours = if s.contains("hour") { n } else { 0 };
+    let minutes = if s.contains("minute") { n } else { 0 };
+    Utc::now() - chrono::Duration::days(days) - chrono::Duration::hours(hours) - chrono::Duration::minutes(minutes)
+}
+
+/// Pulls every videoRenderer and the continuation token out of a search response, wherever
+/// YouTube nests them, so small layout changes don't break search.
+fn parse_innertube_search(json: &serde_json::Value) -> SearchResult {
+    fn walk(v: &serde_json::Value, videos: &mut Vec<VideoInfo>, token: &mut Option<String>) {
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(r) = map.get("videoRenderer") {
+                    if let Some(id) = r["videoId"].as_str() {
+                        let thumb = r["thumbnail"]["thumbnails"]
+                            .as_array()
+                            .and_then(|t| t.last())
+                            .and_then(|t| t["url"].as_str())
+                            .map(|u| u.to_string())
+                            .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", id));
+                        let description = r["detailedMetadataSnippets"]
+                            .as_array()
+                            .and_then(|a| a.first())
+                            .map(|d| text_of(&d["snippetText"]))
+                            .unwrap_or_default();
+                        let length = text_of(&r["lengthText"]);
+                        videos.push(VideoInfo {
+                            id: id.to_string(),
+                            title: text_of(&r["title"]),
+                            description,
+                            duration: (!length.is_empty()).then_some(length),
+                            thumbnail: thumb,
+                            channel_title: text_of(&r["ownerText"]),
+                            published_at: parse_relative_date(&text_of(&r["publishedTimeText"])),
+                            view_count: parse_views(&text_of(&r["viewCountText"])),
+                        });
+                    }
+                    return;
+                }
+                if let Some(t) = map.get("continuationCommand").and_then(|c| c["token"].as_str()) {
+                    *token = Some(t.to_string());
+                }
+                for child in map.values() {
+                    walk(child, videos, token);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    walk(child, videos, token);
+                }
+            }
+            _ => {}
+        }
     }
-    
-    if let Some(s_pos) = duration.find('S') {
-        let start = if duration.contains('M') { 
-            duration.find('M').unwrap() + 1 
-        } else if duration.contains('H') {
-            duration.find('H').unwrap() + 1
-        } else { 
-            0 
-        };
-        seconds = duration[start..s_pos].parse::<u32>()?;
-    }
-    
-    if hours > 0 {
-        Ok(format!("{}:{:02}:{:02}", hours, minutes, seconds))
-    } else {
-        Ok(format!("{}:{:02}", minutes, seconds))
-    }
+    let mut videos = Vec::new();
+    let mut token = None;
+    walk(json, &mut videos, &mut token);
+    SearchResult { videos, next_page_token: token }
 }
 
 static YOUTUBE_SERVICE: OnceLock<YouTubeService> = OnceLock::new();
 
-pub fn init_youtube_service(api_key: String) -> Result<()> {
-    let service = YouTubeService::new(api_key);
-    YOUTUBE_SERVICE.set(service)
-        .map_err(|_| anyhow::anyhow!("YouTube service already initialized"))?;
-    Ok(())
-}
-
-fn update_youtube_service_api_key(api_key: String) -> Result<()> {
-    database::save_setting("youtube_api_key", &api_key)?;
-    
-    let service = YouTubeService::new(api_key);
-    if let Some(_) = YOUTUBE_SERVICE.get() {
-        info!("YouTube API key updated - service will use new key on next initialization");
-    } else {
-        YOUTUBE_SERVICE.set(service)
-            .map_err(|_| anyhow::anyhow!("Failed to set YouTube service"))?;
-    }
-    info!("Updated YouTube API key");
-    Ok(())
-}
-
-fn get_youtube_service() -> Result<&'static YouTubeService> {
-    YOUTUBE_SERVICE
-        .get()
-        .context("YouTube service not initialized")
+fn get_youtube_service() -> &'static YouTubeService {
+    YOUTUBE_SERVICE.get_or_init(YouTubeService::new)
 }
 
 #[tauri::command]
-pub async fn search_videos(query: String, max_results: u32, page_token: Option<String>) -> Result<SearchResult, String> {
-    let service = get_youtube_service().map_err(|e| e.to_string())?;
-    service
-        .search_videos(&query, max_results, page_token.as_deref())
-        .await
-        .map_err(|e| e.to_string())
+pub async fn search_videos(app: tauri::AppHandle, query: String, max_results: u32, page_token: Option<String>) -> Result<SearchResult, String> {
+    let service = get_youtube_service();
+    match service.search_videos(&query, page_token.as_deref()).await {
+        Ok(r) if !r.videos.is_empty() || page_token.is_some() => Ok(r),
+        Ok(_) => service.search_with_ytdlp(&app, &query, max_results).await.map_err(|e| e.to_string()),
+        Err(e) => {
+            warn!("YouTube search failed, trying yt-dlp: {}", e);
+            if page_token.is_some() {
+                return Err(e.to_string());
+            }
+            service.search_with_ytdlp(&app, &query, max_results).await.map_err(|e| e.to_string())
+        }
+    }
 }
 
 #[tauri::command]
 pub async fn get_video_info(video_id: String) -> Result<VideoInfo, String> {
-    let service = get_youtube_service().map_err(|e| e.to_string())?;
-    service
-        .get_video_details(&video_id)
-        .await
-        .map_err(|e| e.to_string())
+    get_youtube_service().get_video_details(&video_id).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn get_video_info_by_url(url: String) -> Result<VideoInfo, String> {
-    let service = get_youtube_service().map_err(|e| e.to_string())?;
-    service
-        .get_video_info_by_url(&url)
-        .await
-        .map_err(|e| e.to_string())
+    get_youtube_service().get_video_info_by_url(&url).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -507,21 +502,57 @@ pub async fn download_video(
     video_id: String,
     output_path: String
 ) -> Result<String, String> {
-    let service = get_youtube_service().map_err(|e| e.to_string())?;
     let path = std::path::Path::new(&output_path);
-    
-    service
+    get_youtube_service()
         .download_video_with_progress(&app, &video_id, path)
         .await
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn update_youtube_api_key(api_key: String) -> Result<(), String> {
-    update_youtube_service_api_key(api_key).map_err(|e| e.to_string())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[tauri::command]
-pub async fn get_youtube_api_key() -> Result<Option<String>, String> {
-    database::get_setting("youtube_api_key").map_err(|e| e.to_string())
-} 
+    #[test]
+    fn parses_nested_video_renderers_and_token() {
+        let json = serde_json::json!({
+            "contents": {"twoColumnSearchResultsRenderer": {"primaryContents": {"sectionListRenderer": {"contents": [
+                {"itemSectionRenderer": {"contents": [
+                    {"videoRenderer": {
+                        "videoId": "dQw4w9WgXcQ",
+                        "title": {"runs": [{"text": "Never Gonna "}, {"text": "Give You Up"}]},
+                        "lengthText": {"simpleText": "3:33"},
+                        "ownerText": {"runs": [{"text": "Rick Astley"}]},
+                        "viewCountText": {"simpleText": "1,700,000,000 views"},
+                        "publishedTimeText": {"simpleText": "15 years ago"},
+                        "thumbnail": {"thumbnails": [{"url": "a"}, {"url": "b"}]}
+                    }},
+                    {"adSlotRenderer": {}}
+                ]}},
+                {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "NEXT"}}}}
+            ]}}}}
+        });
+        let r = parse_innertube_search(&json);
+        assert_eq!(r.videos.len(), 1);
+        let v = &r.videos[0];
+        assert_eq!(v.id, "dQw4w9WgXcQ");
+        assert_eq!(v.title, "Never Gonna Give You Up");
+        assert_eq!(v.duration.as_deref(), Some("3:33"));
+        assert_eq!(v.channel_title, "Rick Astley");
+        assert_eq!(v.view_count, Some(1_700_000_000));
+        assert_eq!(v.thumbnail, "b");
+        assert_eq!(r.next_page_token.as_deref(), Some("NEXT"));
+    }
+
+    #[test]
+    fn extracts_ids_from_common_links() {
+        for url in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?feature=share&v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ?t=1",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(YouTubeService::extract_video_id(url).as_deref(), Some("dQw4w9WgXcQ"), "{}", url);
+        }
+    }
+}

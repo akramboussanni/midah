@@ -1,0 +1,35 @@
+[package]
+name = "midah-apo"
+version = "0.1.0"
+edition = "2021"
+description = "Microphone effect that mixes Midah's sounds into a Windows recording device"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+micfeed = { path = "../micfeed" }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.58"
+windows = { version = "0.58", features = [
+  "implement",
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Apo",
+  "Win32_Media_KernelStreaming",
+  "Win32_Media_Multimedia",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Memory",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Variant",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Devices_Properties",
+] }
+
+
+

@@ -11,6 +11,7 @@ use tracing::info;
 use once_cell::sync::OnceCell;
 use rodio::Source;
 use crate::audio::{AudioManager, get_audio_manager};
+use crate::audio::mic::mic_mixer;
 
 //ik this looks dumb. but i had an old implementation
 fn combine_volume(volume1: f32, volume2: f32) -> f32 {
@@ -50,33 +51,25 @@ pub enum AudioCommand {
     Shutdown,
 }
 
+/// One playing sound: rodio sinks for hearing it yourself, plus (unless local only) a voice in
+/// the mic mixer.
 struct SoundInstance {
     sinks: Vec<rodio::Sink>,
-    _streams: Vec<(rodio::OutputStream, rodio::OutputStreamHandle)>,//for keep alive
-    device_volumes: Vec<f32>,
+    _streams: Vec<(rodio::OutputStream, rodio::OutputStreamHandle)>, // keep alive
+    output_volume: f32,
     sound_volume: f32,
+    on_mic: bool,
+    sound_id: String,
 }
 
 impl SoundInstance {
-    fn new(
-        sinks: Vec<rodio::Sink>,
-        streams: Vec<(rodio::OutputStream, rodio::OutputStreamHandle)>,
-        device_volumes: Vec<f32>,
-        sound_volume: f32,
-    ) -> Self {
-        Self {
-            sinks,
-            _streams: streams,
-            device_volumes,
-            sound_volume,
-        }
-    }
-
     fn apply_volume_updates(&mut self) {
-        for (i, sink) in self.sinks.iter_mut().enumerate() {
-            let device_volume = self.device_volumes.get(i).unwrap_or(&1.0);
-            let combined_volume = combine_volume(*device_volume, self.sound_volume);
-            sink.set_volume(combined_volume);
+        let v = combine_volume(self.output_volume, self.sound_volume);
+        for sink in &self.sinks {
+            sink.set_volume(v);
+        }
+        if self.on_mic {
+            mic_mixer().set_volume(&self.sound_id, self.sound_volume);
         }
     }
 
@@ -85,25 +78,21 @@ impl SoundInstance {
         self.apply_volume_updates();
     }
 
-    fn update_device_volumes(&mut self, virtual_volume: f32, output_volume: f32) {
-        let device_count = self.device_volumes.len();
-        for (i, device_volume) in self.device_volumes.iter_mut().enumerate() {
-            if i == 0 && device_count > 1 {
-                *device_volume = virtual_volume;
-            } else if i == 1 || device_count == 1 {
-                *device_volume = output_volume;
-            }
-        }
+    fn update_output_volume(&mut self, output_volume: f32) {
+        self.output_volume = output_volume;
         self.apply_volume_updates();
     }
 
     fn is_finished(&self) -> bool {
-        self.sinks.iter().all(|sink| sink.empty())
+        self.sinks.iter().all(|sink| sink.empty()) && !(self.on_mic && mic_mixer().is_playing(&self.sound_id))
     }
 
     fn stop(&self) {
         for sink in &self.sinks {
             sink.stop();
+        }
+        if self.on_mic {
+            mic_mixer().stop(&self.sound_id);
         }
     }
 }
@@ -121,57 +110,16 @@ fn create_stream_and_sink(device: Option<&cpal::Device>, sound_id: &str) -> Resu
     Ok((stream, handle, sink))
 }
 
-fn try_add_device_stream(
-    device: Option<&cpal::Device>,
-    sound_id: &str,
-    new_streams: &mut Vec<(rodio::OutputStream, rodio::OutputStreamHandle)>,
-    new_sinks: &mut Vec<rodio::Sink>,
-    device_name: &str,
-    _device_volume: f32
-) {
-    if let Ok((stream, handle, sink)) = create_stream_and_sink(device, sound_id) {
-        new_streams.push((stream, handle));
-        new_sinks.push(sink);
-    } else {
-        tracing::error!("Failed to create {} device stream for {}", device_name, sound_id);
-    }
-}
-
-fn setup_devices_for_playback(
-    manager: &AudioManager, 
-    sound_id: &str, 
-    local_only: bool
-) -> (Vec<rodio::Sink>, Vec<(rodio::OutputStream, rodio::OutputStreamHandle)>, Vec<f32>) {
-    let mut new_sinks = Vec::new();
-    let mut new_streams = Vec::new();
-    let mut device_volumes = Vec::new();
-    
-    if local_only {
-        try_add_device_stream(None, sound_id, &mut new_streams, &mut new_sinks, "default", 1.0);
-        device_volumes.push(1.0);
-    } else {
-        let virtual_device = manager.get_virtual_device();
-        let output_device = manager.get_output_device();
-        let virtual_volume = manager.get_virtual_volume();
-        let output_volume = manager.get_output_volume();
-        
-        if let Some(device) = virtual_device {
-            try_add_device_stream(Some(&device), sound_id, &mut new_streams, &mut new_sinks, "virtual", virtual_volume);
-            device_volumes.push(virtual_volume);
-        }
-        
-        if let Some(device) = output_device {
-            try_add_device_stream(Some(&device), sound_id, &mut new_streams, &mut new_sinks, "output", output_volume);
-            device_volumes.push(output_volume);
-        }
-        
-        if new_sinks.is_empty() {
-            try_add_device_stream(None, sound_id, &mut new_streams, &mut new_sinks, "default fallback", 1.0);
-            device_volumes.push(1.0);
+/// The device you hear sounds on: the chosen output, or the system default.
+fn monitor_sink(manager: &AudioManager, sound_id: &str) -> Option<((rodio::OutputStream, rodio::OutputStreamHandle), rodio::Sink)> {
+    let device = manager.get_output_device();
+    match create_stream_and_sink(device.as_ref(), sound_id).or_else(|_| create_stream_and_sink(None, sound_id)) {
+        Ok((stream, handle, sink)) => Some(((stream, handle), sink)),
+        Err(e) => {
+            tracing::error!("No output device for {}: {}", sound_id, e);
+            None
         }
     }
-    
-    (new_sinks, new_streams, device_volumes)
 }
 
 fn handle_play_command(
@@ -186,44 +134,44 @@ fn handle_play_command(
     if let Some(existing_instance) = sound_instances.remove(sound_id) {
         existing_instance.stop();
     }
-    
+
     let manager = get_audio_manager();
-    let (mut new_sinks, new_streams, new_device_volumes) = setup_devices_for_playback(&manager, sound_id, local_only);
-    
-    let source_result = crate::audio::SymphoniaAudioSource::new(file_path, start_position.unwrap_or(0.0));
-    let total_duration = if let Ok(ref src) = source_result {
-        src.total_duration().map(|d| d.as_secs_f32()).unwrap_or(0.0)
-    } else { 0.0 };
-    let used_start_position = start_position.unwrap_or(0.0);
-    let remaining_duration = if total_duration > 0.0 { (total_duration - used_start_position).max(0.0) } else { 0.0 };
-    info!("Sound {} duration calculation: total={:.2}s, start_pos={:.2}s, remaining={:.2}s", 
-          sound_id, total_duration, used_start_position, remaining_duration);
-    
-    let buffered_source = match source_result {
-        Ok(src) => src.buffered(),
+    let start = start_position.unwrap_or(0.0);
+    let source = match crate::audio::SymphoniaAudioSource::new(file_path, start) {
+        Ok(src) => src,
         Err(e) => {
             tracing::error!("Failed to create audio source for {}: {}", sound_id, e);
             return;
         }
     };
-    
-    for (i, sink) in new_sinks.iter_mut().enumerate() {
-        let device_volume = new_device_volumes.get(i).unwrap_or(&1.0);
-        let combined_volume = combine_volume(*device_volume, sound_volume);
-        sink.set_volume(combined_volume);
-        sink.append(buffered_source.clone());
+    let total_duration = source.total_duration().map(|d| d.as_secs_f32()).unwrap_or(0.0);
+    // total_duration is measured from the start position already.
+    let remaining_duration = total_duration.max(0.0);
+
+    let output_volume = if local_only { 1.0 } else { manager.get_output_volume() };
+    let mut sinks = Vec::new();
+    let mut streams = Vec::new();
+    if let Some((stream, sink)) = monitor_sink(&manager, sound_id) {
+        sink.set_volume(combine_volume(output_volume, sound_volume));
+        sink.append(source);
+        sinks.push(sink);
+        streams.push(stream);
     }
-    
-    let instance = SoundInstance::new(
-        new_sinks,
-        new_streams,
-        new_device_volumes,
-        sound_volume,
+
+    let on_mic = !local_only;
+    if on_mic {
+        // A second decoder for the mic, so the two paths never wait on each other.
+        match crate::audio::SymphoniaAudioSource::new(file_path, start) {
+            Ok(src) => mic_mixer().play(sound_id, src, sound_volume),
+            Err(e) => tracing::error!("Failed to open {} for the mic: {}", sound_id, e),
+        }
+    }
+
+    sound_instances.insert(
+        sound_id.to_string(),
+        SoundInstance { sinks, _streams: streams, output_volume, sound_volume, on_mic, sound_id: sound_id.to_string() },
     );
-    
-    sound_instances.insert(sound_id.to_string(), instance);
-    // Store remaining duration; get_playing_sounds and get_playback_position treat it as remaining time
-    playing_thread.lock().expect("Lock poisoned").insert(sound_id.to_string(), (Instant::now(), remaining_duration, used_start_position));
+    playing_thread.lock().expect("Lock poisoned").insert(sound_id.to_string(), (Instant::now(), remaining_duration, start));
     info!("Started playing sound: {} with volume: {} (local_only: {})", sound_id, sound_volume, local_only);
 }
 
@@ -277,6 +225,7 @@ fn audio_thread_worker(
                         for (_id, instance) in sound_instances.drain() {
                             instance.stop();
                         }
+                        mic_mixer().stop_all();
                         playing_thread.lock().expect("Lock poisoned").clear();
                     }
                     AudioCommand::UpdateSoundVolume { sound_id, sound_volume } => {
@@ -286,12 +235,15 @@ fn audio_thread_worker(
                     }
                     AudioCommand::UpdateDeviceVolumes => {
                         let manager = get_audio_manager();
-                        let virtual_volume = manager.get_virtual_volume();
+                        let mic_volume = manager.get_virtual_volume();
                         let output_volume = manager.get_output_volume();
+                        mic_mixer().set_master(mic_volume);
                         for instance in sound_instances.values_mut() {
-                            instance.update_device_volumes(virtual_volume, output_volume);
+                            if instance.on_mic {
+                                instance.update_output_volume(output_volume);
+                            }
                         }
-                        info!("Updated device volumes for all playing sounds (virtual: {}, output: {})", virtual_volume, output_volume);
+                        info!("Updated volumes (mic: {}, output: {})", mic_volume, output_volume);
                     }
                     AudioCommand::Shutdown => {
                         info!("Audio thread received shutdown signal");

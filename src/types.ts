@@ -73,3 +73,17 @@ export interface GlobalHotkey {
 }
 
 export type FrontendHotkeyBinding = HotkeyBinding; 
+export interface MicDevice {
+  id: string;
+  label: string;
+  is_default: boolean;
+  enabled: boolean;
+}
+
+export interface MicStatus {
+  platform: string;
+  supported: boolean;
+  active: boolean;
+  devices: MicDevice[];
+  message?: string | null;
+}

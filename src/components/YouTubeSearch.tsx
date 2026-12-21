@@ -1,16 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Search, X, Loader2, AlertCircle, Key, Download, CheckCircle, HelpCircle, RefreshCw } from 'lucide-react';
+import { Search, X, Loader2, AlertCircle, Download, CheckCircle, HelpCircle, RefreshCw } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { VideoCard } from './VideoCard';
 import { useYouTube } from '../hooks/useYouTube';
 import { useDependencies } from '../contexts/DependencyContext';
 
 interface YouTubeSearchProps {
-  hasApiKey?: boolean;
   onSoundAdded?: () => void;
 }
 
-export const YouTubeSearch = ({ hasApiKey = true, onSoundAdded }: YouTubeSearchProps) => {
+export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
   const [searchInput, setSearchInput] = useState('');
   const [showTroubleshootDialog, setShowTroubleshootDialog] = useState(false);
   const [isUpdatingYtDlp, setIsUpdatingYtDlp] = useState(false);
@@ -261,27 +260,6 @@ export const YouTubeSearch = ({ hasApiKey = true, onSoundAdded }: YouTubeSearchP
   return (
     <div className="space-y-6">
 
-      {!hasApiKey && (
-        <div className="max-w-2xl mx-auto">
-          <div className="bg-yellow-900/20 border border-yellow-800 rounded-lg p-4 flex items-start space-x-3">
-            <Key className="h-5 w-5 text-yellow-400 mt-0.5 flex-shrink-0" />
-            <div className="flex-1">
-              <h3 className="text-yellow-400 font-medium mb-1">YouTube API Key Required</h3>
-              <p className="text-yellow-300 text-sm mb-2">
-                YouTube search functionality requires a valid API key. Please configure your YouTube Data API v3 key in the Settings tab.
-              </p>
-              <a 
-                href="https://console.cloud.google.com/" 
-                target="_blank" 
-                rel="noopener noreferrer"
-                className="text-red-500 hover:underline text-sm"
-              >
-                Get API Key from Google Cloud Console →
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
 
 
       <div className="max-w-4xl mx-auto">
@@ -302,15 +280,15 @@ export const YouTubeSearch = ({ hasApiKey = true, onSoundAdded }: YouTubeSearchP
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400 pointer-events-none" />
             <input
               type="text"
-              placeholder={hasApiKey ? "Search YouTube videos or paste a YouTube URL... (Press Enter to search)" : "API key required for search..."}
+              placeholder="Search YouTube or paste a link (Enter to search)"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyPress={handleKeyPress}
               className="w-full pl-12 pr-20 text-white border border-gray-600 focus:border-gray-400 focus:ring-gray-400 placeholder-gray-500 rounded-lg py-2"
               style={{ lineHeight: '1.5', minHeight: '44px', background: '#0f1218' }}
-              disabled={isSearching || !hasApiKey}
+              disabled={isSearching}
             />
-            {searchInput && hasApiKey && (
+            {searchInput && (
               <>
                 <button
                   type="button"
@@ -403,7 +381,7 @@ export const YouTubeSearch = ({ hasApiKey = true, onSoundAdded }: YouTubeSearchP
       )}
 
 
-      {!isSearching && searchResults.length === 0 && searchInput && !error && hasApiKey && (
+      {!isSearching && searchResults.length === 0 && searchInput && !error && (
         <div className="text-center py-16">
           <div className="relative inline-block mb-6">
             <Search className="h-16 w-16 text-gray-400 mx-auto" />
@@ -418,7 +396,7 @@ export const YouTubeSearch = ({ hasApiKey = true, onSoundAdded }: YouTubeSearchP
       )}
 
 
-      {!isSearching && searchResults.length === 0 && !searchInput && hasApiKey && (
+      {!isSearching && searchResults.length === 0 && !searchInput && (
         <div className="text-center py-16">
           <div className="relative inline-block mb-6">
             <Search className="h-16 w-16 text-gray-400 mx-auto" />

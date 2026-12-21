@@ -91,3 +91,6 @@ tmp/
 # YouTube downloads
 downloads/
 youtube-downloads/
+
+# Built Windows microphone effect
+resources/

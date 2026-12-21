@@ -1,0 +1,7 @@
+[package]
+name = "micfeed"
+version = "0.1.0"
+edition = "2021"
+description = "Shared-memory ring buffer between Midah and its microphone effect"
+
+[dependencies]

@@ -1,6 +1,6 @@
-<div align="center"><img src="static/logo.png" height=75 alt="Midah Soundboard, VB-Cable Soundboard, Audio Soundboard, Virtual Audio Device, Sound Effects"/></div>
+<div align="center"><img src="static/logo.png" height=75 alt="Midah Soundboard, Audio Soundboard, Sound Effects"/></div>
 <h1 align="center">Midah</h1>
-<h6 align="center">simple vb-cable soundboard with every sound imaginable</h6>
+<h6 align="center">simple soundboard with every sound imaginable, no virtual cable needed</h6>
 <div align="center">
   <a href="https://github.com/akramboussanni/midah/releases/latest" target="_blank">
     <img src="https://img.shields.io/badge/Download-Latest%20Release-blue?style=for-the-badge&logo=github&logoColor=white" alt="Download Latest Release"/>
@@ -22,8 +22,8 @@ Looking for help? Open an issue on the GitHub or join the [discord server!](http
 - **Sound Categorization**: Order your sounds with categories so your app doesn't stay messy.
 - **Playback volume**: Set an output device to hear your own audios. Control output, playback and individual audio volume.
 - **Local-only**: Play audio locally only and don't output it to your mic
-- **VB-Cable Installer**: Midah requires VB-Cable or any virtual cable to work. It provides an installer for VB-Cable in the case that it is not present.
-- **YouTube Integration**: Search and import audio directly from YouTube videos using `yt-dlp` and `ffmpeg`, which are automatically installed.
+- **Plays straight into your mic**: no VB-Cable. On Windows, Midah adds itself to your microphone the way Soundpad does, so every app hears your sounds without picking a device. On Linux, it adds a "Midah Microphone" to PipeWire that carries your mic and your sounds.
+- **YouTube Integration**: Search and import audio directly from YouTube, no API key. Downloads use `yt-dlp` and `ffmpeg`, which are automatically installed.
 
 ### User Interface
 
@@ -52,7 +52,7 @@ Looking for help? Open an issue on the GitHub or join the [discord server!](http
 Support for Linux is now included in the app, including the updater. However, I am not supplying Linux build because nobody has requested it yet. If demand is there (if 1 person shoots me a DM or creates a GitHub issue) I will start testing this version and supplying builds.
 
 ### Requirements
-Requires any sort of Virtual Audio implementation, yt-dlp and ffmpeg (autoinstalled), and a webview runtime (included with your OS)
+Windows 10 or 11 (Midah asks for admin once, to add itself to your microphone), or Linux with PipeWire and `pactl` (from pipewire-pulse). yt-dlp and ffmpeg are installed automatically; the webview runtime comes with your OS.
 
 ### Building/Contributing
 1. download the rust language

@@ -1,0 +1,9 @@
+{
+  "build": {
+    "beforeDevCommand": "npm run build:apo && npm run dev",
+    "beforeBuildCommand": "npm run build:apo && npm run build"
+  },
+  "bundle": {
+    "resources": ["resources/midah_apo.dll"]
+  }
+}

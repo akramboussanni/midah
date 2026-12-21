@@ -1,16 +1,16 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { AudioDevice } from '../types';
+import { AudioDevice, MicStatus } from '../types';
 
 export const useAudio = (showAllOutputDevices: boolean = false) => {
   const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
-  const [selectedVirtualDevice, setSelectedVirtualDevice] = useState<string>('');
   const [selectedOutputDevice, setSelectedOutputDevice] = useState<string>('');
   const [selectedInputDevice, setSelectedInputDevice] = useState<string>('');
   const [virtualVolume, setVirtualVolume] = useState(1.0);
   const [outputVolume, setOutputVolume] = useState(1.0);
-  const [inputVolume, setInputVolume] = useState(1.0);
-  const [isInputCapturing, setIsInputCapturing] = useState(false);
+  const [micStatus, setMicStatus] = useState<MicStatus | null>(null);
+  const [micBusy, setMicBusy] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
   const [playingSounds, setPlayingSounds] = useState<Set<string>>(new Set());
   const [localOnlySounds, setLocalOnlySounds] = useState<Set<string>>(new Set());
 
@@ -19,17 +19,6 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
       const devices = await invoke<AudioDevice[]>('get_audio_devices');
       
             setAudioDevices(devices);
-      
-      const vbCableDevice = devices.find(d => 
-        d.device_type === 'virtual' && (
-          d.name.toLowerCase().includes('cable') || 
-          d.name.toLowerCase().includes('vb-audio') || 
-          d.name.toLowerCase().includes('virtual')
-        )
-      );
-      if (vbCableDevice) {
-        setSelectedVirtualDevice(vbCableDevice.name);
-      }
       
       const defaultOutputDevice = devices.find(d => d.device_type === 'output' && d.is_default);
       if (defaultOutputDevice) {
@@ -55,19 +44,6 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
       setOutputVolume(outputVol);
     } catch (error) {
       console.error('Failed to load volume:', error);
-    }
-  };
-
-  const loadCaptureSetting = async () => {
-    try {
-      const value = await invoke<string | null>('get_setting', { key: 'capture_input' });
-      const enabled = value === 'true';
-      setIsInputCapturing(enabled);
-      if (enabled) {
-        try { await invoke('start_input_capture'); } catch (e) { console.error('Failed to start input capture on load:', e); }
-      }
-    } catch (error) {
-      console.error('Failed to load capture setting:', error);
     }
   };
 
@@ -175,15 +151,6 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
     }
   };
 
-  const handleVirtualDeviceChange = async (deviceName: string) => {
-    try {
-      await invoke('set_virtual_device', { deviceName });
-      setSelectedVirtualDevice(deviceName);
-    } catch (error) {
-      console.error('Failed to set virtual device:', error);
-    }
-  };
-
   const handleOutputDeviceChange = async (deviceName: string) => {
     try {
       await invoke('set_output_device', { deviceName });
@@ -197,48 +164,40 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
     try {
       await invoke('set_input_device', { deviceName });
       setSelectedInputDevice(deviceName);
-      if (isInputCapturing) {
-        try { await invoke('start_input_capture'); } catch (e) { console.error('Failed to restart input capture:', e); }
-      }
     } catch (error) {
       console.error('Failed to set input device:', error);
     }
   };
 
-  const handleInputVolumeChange = async (newVolume: number) => {
+  const loadMicStatus = async () => {
     try {
-      await invoke('set_input_volume', { volume: newVolume });
-      setInputVolume(newVolume);
+      setMicStatus(await invoke<MicStatus>('get_mic_status'));
     } catch (error) {
-      console.error('Failed to set input volume:', error);
+      console.error('Failed to get mic status:', error);
     }
   };
 
-  const handleStopInputCapture = async () => {
+  const enableMic = async (deviceId: string) => {
+    setMicBusy(true);
+    setMicError(null);
     try {
-      await invoke('stop_input_capture');
-      setIsInputCapturing(false);
-      try { await invoke('save_setting', { key: 'capture_input', value: 'false' }); } catch {}
+      setMicStatus(await invoke<MicStatus>('enable_mic', { deviceId }));
     } catch (error) {
-      console.error('Failed to stop input capture:', error);
+      setMicError(String(error));
+    } finally {
+      setMicBusy(false);
     }
   };
 
-  const handleStartInputCapture = async () => {
+  const disableMic = async (deviceId: string) => {
+    setMicBusy(true);
+    setMicError(null);
     try {
-      await invoke('start_input_capture');
-      setIsInputCapturing(true);
-      try { await invoke('save_setting', { key: 'capture_input', value: 'true' }); } catch {}
+      setMicStatus(await invoke<MicStatus>('disable_mic', { deviceId }));
     } catch (error) {
-      console.error('Failed to start input capture:', error);
-    }
-  };
-
-  const handleToggleInputCapture = async (on: boolean) => {
-    if (on) {
-      await handleStartInputCapture();
-    } else {
-      await handleStopInputCapture();
+      setMicError(String(error));
+    } finally {
+      setMicBusy(false);
     }
   };
 
@@ -287,7 +246,7 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
   useEffect(() => {
     loadAudioDevices();
     loadVolume();
-    loadCaptureSetting();
+    loadMicStatus();
   }, [showAllOutputDevices]);
 
 
@@ -301,29 +260,6 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
   };
 
 
-  const checkVirtualAudio = async () => {
-    try {
-      const result = await invoke('check_virtual_audio_status');
-      console.log('Virtual audio status:', result);
-      return result;
-    } catch (error) {
-      console.error('Failed to check virtual audio:', error);
-      return null;
-    }
-  };
-  
-  // Backwards compatibility
-  const checkVirtualCable = async () => {
-    return await checkVirtualAudio();
-  };
-
-
-  const getVirtualDevices = () => {
-    return showAllOutputDevices 
-      ? audioDevices 
-      : audioDevices.filter(d => d.device_type === 'virtual');
-  };
-
   const getOutputDevices = () => {
     return showAllOutputDevices 
       ? audioDevices 
@@ -331,33 +267,13 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
   };
 
 
-  const setupVirtualAudio = async () => {
-    try {
-      const result = await invoke('setup_virtual_audio');
-      console.log('Setup virtual audio result:', result);
-      return result;
-    } catch (error) {
-      console.error('Failed to setup virtual audio:', error);
-      return null;
-    }
-  };
-  
-  // Backwards compatibility
-  const installVirtualCable = async () => {
-    return await setupVirtualAudio();
-  };
-
   return {
     audioDevices,
-    getVirtualDevices,
     getOutputDevices,
-    selectedVirtualDevice,
     selectedOutputDevice,
     selectedInputDevice,
     virtualVolume,
     outputVolume,
-    inputVolume,
-    isInputCapturing,
     playingSounds,
     localOnlySounds,
     handlePlaySound,
@@ -368,17 +284,14 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
     handleVirtualVolumeChange,
     debugPlaybackPosition,
     handleOutputVolumeChange,
-    handleInputVolumeChange,
-    handleVirtualDeviceChange,
     handleOutputDeviceChange,
     handleInputDeviceChange,
-    handleStopInputCapture,
-    handleStartInputCapture,
-    handleToggleInputCapture,
     debugAudioStatus,
-    checkVirtualAudio,
-    setupVirtualAudio,
-    checkVirtualCable,
-    installVirtualCable,
+    micStatus,
+    micBusy,
+    micError,
+    loadMicStatus,
+    enableMic,
+    disableMic,
   };
 }; 

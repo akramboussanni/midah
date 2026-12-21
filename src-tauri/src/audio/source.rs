@@ -27,6 +27,7 @@ pub struct SymphoniaAudioSource {
     _start_position: f32,
     _samples_skipped: usize,
     sample_buffer: VecDeque<f32>,
+    sample_idx: usize,
 }
 
 impl SymphoniaAudioSource {
@@ -77,6 +78,7 @@ impl SymphoniaAudioSource {
             _start_position: start_position,
             _samples_skipped: 0,
             sample_buffer: VecDeque::new(),
+            sample_idx: 0,
         };
         
         source.prime_decoder()?;
@@ -155,21 +157,25 @@ impl SymphoniaAudioSource {
     }
 }
 
+impl SymphoniaAudioSource {
+    /// Advance the frame clock by one interleaved sample.
+    fn count_sample(&mut self, channels: usize) {
+        self.sample_idx += 1;
+        if self.sample_idx >= channels {
+            self.sample_idx = 0;
+            self.current_ts += 1;
+        }
+    }
+}
+
 impl Iterator for SymphoniaAudioSource {
     type Item = f32;
     
     fn next(&mut self) -> Option<Self::Item> {
-        static mut SAMPLE_IDX: usize = 0;
-        let channels = self.channels as usize;
-        
+        let channels = (self.channels as usize).max(1);
+
         if let Some(sample) = self.sample_buffer.pop_front() {
-            unsafe {
-                SAMPLE_IDX += 1;
-                if SAMPLE_IDX == channels {
-                    self.current_ts += 1;
-                    SAMPLE_IDX = 0;
-                }
-            }
+            self.count_sample(channels);
             return Some(sample);
         }
         
@@ -214,7 +220,7 @@ impl Iterator for SymphoniaAudioSource {
                     if let Some(buffer) = Self::decode_and_buffer(decoded, self.channels) {
                         self.sample_buffer = buffer;
                         if let Some(sample) = self.sample_buffer.pop_front() {
-                            self.current_ts += 1;
+                            self.count_sample(channels);
                             return Some(sample);
                         } else {
                             continue;

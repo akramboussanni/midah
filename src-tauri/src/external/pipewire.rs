@@ -1,220 +1,313 @@
-use anyhow::{Context, Result};
+//! Linux: a "Midah Microphone" that carries your real mic plus Midah's sounds.
+//!
+//! The graph, built with pactl so it works on PipeWire (via pipewire-pulse) and PulseAudio:
+//!
+//!   your mic ──loopback──┐
+//!                        ├──▶ midah_mix (null sink) ── monitor ──▶ midah_mic ("Midah Microphone")
+//!   Midah sounds (pacat)─┘
+//!
+//! Streams can only be pointed at sinks by name, so the mix is a sink and the microphone is a
+//! remap of its monitor.
+//!
+//! While Midah runs, Midah Microphone is the default input, so Discord, games and the browser
+//! pick it up without choosing anything, the same way Soundpad works on Windows. On quit the
+//! previous default comes back and the nodes go away.
+
 use serde::Serialize;
-use cpal::traits::{DeviceTrait, HostTrait};
 use std::process::Command;
-use tracing::{info, error};
+use std::sync::Mutex;
+use tracing::{info, warn};
 
-#[derive(Debug, Serialize)]
-pub struct PipeWireStatus {
-    pub pipewire_available: bool,
-    pub virtual_sink_available: bool,
-    pub virtual_sink_name: Option<String>,
-    pub installation_message: Option<String>,
+pub const SOURCE_NAME: &str = "midah_mic";
+pub const MIX_NAME: &str = "midah_mix";
+const SOURCE_DESCRIPTION: &str = "Midah Microphone";
+const MIX_DESCRIPTION: &str = "Midah mix (internal)";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Source {
+    pub id: String,
+    pub label: String,
+    pub is_default: bool,
 }
 
-const VIRTUAL_SINK_NAME: &str = "midah-virtual-sink";
-const VIRTUAL_SINK_DESCRIPTION: &str = "Midah Virtual Audio Sink";
+struct Running {
+    modules: Vec<u32>,
+    mic: String,
+    previous_default: Option<String>,
+}
 
-pub fn check_pipewire_installation() -> Result<bool> {
-    let output = Command::new("which")
-        .arg("pw-cli")
-        .output();
-    
-    match output {
-        Ok(output) => {
-            if output.status.success() {
-                let status_output = Command::new("pw-cli")
-                    .arg("info")
-                    .output();
-                
-                match status_output {
-                    Ok(status) => Ok(status.status.success()),
-                    Err(_) => Ok(false),
-                }
-            } else {
-                Ok(false)
+static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+
+fn pactl(args: &[&str]) -> Result<String, String> {
+    let out = Command::new("pactl")
+        .args(args)
+        .output()
+        .map_err(|e| format!("pactl isn't available ({}). Install pipewire-pulse (or pulseaudio-utils).", e))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// A sound server answers on the Pulse API (pipewire-pulse or PulseAudio).
+pub fn pipewire_running() -> Result<(), String> {
+    pactl(&["info"]).map(|_| ()).map_err(|e| {
+        if e.contains("isn't available") { e } else { format!("No sound server is answering ({}). Is PipeWire running?", e) }
+    })
+}
+
+pub fn default_source() -> Option<String> {
+    pactl(&["get-default-source"]).ok().filter(|s| !s.is_empty())
+}
+
+/// Microphones to wrap: everything but monitors of outputs and Midah's own. Virtual sources
+/// stay in, so a processed mic (EasyEffects, NoiseTorch) can be the one Midah carries.
+pub fn list_sources() -> Vec<Source> {
+    let default = default_source();
+    let running_mic = RUNNING.lock().unwrap().as_ref().map(|r| r.mic.clone());
+    // When Midah's mic is the default, the real default is the one Midah wraps.
+    let effective_default = match default.as_deref() {
+        Some(SOURCE_NAME) => running_mic,
+        _ => default,
+    };
+    let Ok(text) = pactl(&["list", "sources"]) else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut name: Option<String> = None;
+    let mut is_monitor = false;
+    let flush = |name: &mut Option<String>, desc: Option<String>, is_monitor: bool, out: &mut Vec<Source>| {
+        if let Some(n) = name.take() {
+            if !is_monitor && n != SOURCE_NAME && n != MIX_NAME && !n.ends_with(".monitor") {
+                out.push(Source {
+                    is_default: effective_default.as_deref() == Some(n.as_str()),
+                    label: desc.unwrap_or_else(|| n.clone()),
+                    id: n,
+                });
             }
         }
-        Err(_) => Ok(false),
-    }
-}
-
-pub fn check_virtual_sink_exists() -> Result<bool> {
-    let output = Command::new("pw-cli")
-        .args(["list-objects", "Node"])
-        .output()
-        .context("Failed to list PipeWire objects")?;
-    
-    if !output.status.success() {
-        return Ok(false);
-    }
-    
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout.contains(VIRTUAL_SINK_NAME))
-}
-
-pub fn create_virtual_sink() -> Result<String> {
-    info!("Creating PipeWire virtual sink: {}", VIRTUAL_SINK_NAME);
-    
-    let output = Command::new("pw-cli")
-        .args([
-            "create-node",
-            "adapter",
-            &format!("{{ factory.name=support.null-audio-sink node.name={} node.description=\"{}\" media.class=Audio/Sink audio.position=[FL,FR] }}", 
-                     VIRTUAL_SINK_NAME, VIRTUAL_SINK_DESCRIPTION)
-        ])
-        .output()
-        .context("Failed to create virtual sink")?;
-    
-    if output.status.success() {
-        info!("Successfully created virtual sink: {}", VIRTUAL_SINK_NAME);
-        Ok(format!("Virtual sink '{}' created successfully", VIRTUAL_SINK_NAME))
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        error!("Failed to create virtual sink: {}", stderr);
-        Err(anyhow::anyhow!("Failed to create virtual sink: {}", stderr))
-    }
-}
-
-pub fn remove_virtual_sink() -> Result<String> {
-    info!("Removing PipeWire virtual sink: {}", VIRTUAL_SINK_NAME);
-    
-    let list_output = Command::new("pw-cli")
-        .args(["list-objects", "Node"])
-        .output()
-        .context("Failed to list PipeWire objects")?;
-    
-    let stdout = String::from_utf8_lossy(&list_output.stdout);
-    let sink_id = stdout
-        .lines()
-        .find(|line| line.contains(VIRTUAL_SINK_NAME))
-        .and_then(|line| {
-            line.split_whitespace()
-                .find_map(|word| word.parse::<u32>().ok())
-        });
-    
-    if let Some(id) = sink_id {
-        let output = Command::new("pw-cli")
-            .args(["destroy", &id.to_string()])
-            .output()
-            .context("Failed to destroy virtual sink")?;
-        
-        if output.status.success() {
-            info!("Successfully removed virtual sink with ID: {}", id);
-            Ok(format!("Virtual sink removed successfully"))
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            error!("Failed to remove virtual sink: {}", stderr);
-            Err(anyhow::anyhow!("Failed to remove virtual sink: {}", stderr))
+    };
+    let mut desc: Option<String> = None;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("Source #") {
+            flush(&mut name, desc.take(), is_monitor, &mut out);
+            is_monitor = false;
+        } else if let Some(v) = t.strip_prefix("Name: ") {
+            name = Some(v.to_string());
+        } else if let Some(v) = t.strip_prefix("Description: ") {
+            desc = Some(v.to_string());
+        } else if let Some(v) = t.strip_prefix("Monitor of Sink: ") {
+            is_monitor = v != "n/a";
         }
-    } else {
-        Ok("Virtual sink not found or already removed".to_string())
     }
+    flush(&mut name, desc.take(), is_monitor, &mut out);
+    out
 }
 
-pub fn get_virtual_sink_device() -> Option<String> {
-    let host = cpal::default_host();
-    if let Ok(devices) = host.output_devices() {
-        for device in devices {
-            if let Ok(name) = device.name() {
-                if name.contains(VIRTUAL_SINK_NAME) || name.contains(VIRTUAL_SINK_DESCRIPTION) {
-                    return Some(name);
-                }
+fn load_module(args: &[&str]) -> Result<u32, String> {
+    let mut all = vec!["load-module"];
+    all.extend_from_slice(args);
+    let out = pactl(&all)?;
+    out.parse::<u32>().map_err(|_| format!("Unexpected answer from pactl: {}", out))
+}
+
+/// Leftovers from a Midah that didn't quit cleanly.
+fn unload_stale() {
+    let Ok(list) = pactl(&["list", "short", "modules"]) else { return };
+    for line in list.lines() {
+        if line.contains(SOURCE_NAME) || line.contains(MIX_NAME) {
+            if let Some(id) = line.split_whitespace().next() {
+                let _ = pactl(&["unload-module", id]);
             }
         }
     }
-    None
 }
 
-#[tauri::command]
-pub async fn check_pipewire_status() -> Result<PipeWireStatus, String> {
-    #[cfg(not(target_os = "linux"))]
-    {
-        return Ok(PipeWireStatus {
-            pipewire_available: false,
-            virtual_sink_available: false,
-            virtual_sink_name: None,
-            installation_message: Some("PipeWire is only supported on Linux".to_string()),
+pub fn is_running() -> bool {
+    RUNNING.lock().unwrap().is_some()
+}
+
+pub fn running_mic() -> Option<String> {
+    RUNNING.lock().unwrap().as_ref().map(|r| r.mic.clone())
+}
+
+/// Builds Midah Microphone around `mic` (or the current default mic) and makes it the default.
+pub fn start(mic: Option<String>) -> Result<(), String> {
+    pipewire_running()?;
+    let previous_default = match RUNNING.lock().unwrap().take() {
+        Some(r) => {
+            for m in r.modules.iter().rev() {
+                let _ = pactl(&["unload-module", &m.to_string()]);
+            }
+            r.previous_default
+        }
+        None => default_source().filter(|s| s != SOURCE_NAME),
+    };
+    unload_stale();
+
+    let real_mic = mic
+        .filter(|m| !m.is_empty() && m != SOURCE_NAME)
+        .or_else(|| previous_default.clone())
+        .or_else(|| list_sources().first().map(|s| s.id.clone()));
+
+    let mut modules = Vec::new();
+    modules.push(load_module(&[
+        "module-null-sink",
+        &format!("sink_name={}", MIX_NAME),
+        "rate=48000",
+        "channels=2",
+        "channel_map=front-left,front-right",
+        &format!("sink_properties=device.description=\"{}\"", MIX_DESCRIPTION),
+    ])?);
+    match load_module(&[
+        "module-remap-source",
+        &format!("master={}.monitor", MIX_NAME),
+        &format!("source_name={}", SOURCE_NAME),
+        "channels=2",
+        "channel_map=front-left,front-right",
+        &format!("source_properties=device.description=\"{}\"", SOURCE_DESCRIPTION),
+    ]) {
+        Ok(m) => modules.push(m),
+        Err(e) => {
+            for m in modules.iter().rev() {
+                let _ = pactl(&["unload-module", &m.to_string()]);
+            }
+            return Err(format!("Couldn't create Midah Microphone: {}", e));
+        }
+    }
+
+    if let Some(real) = real_mic.as_deref() {
+        match load_module(&[
+            "module-loopback",
+            &format!("source={}", real),
+            &format!("sink={}", MIX_NAME),
+            "latency_msec=20",
+            "source_dont_move=true",
+            "sink_dont_move=true",
+            "sink_input_properties=media.name=\"Midah mic passthrough\" node.description=\"Midah mic passthrough\"",
+        ]) {
+            Ok(m) => modules.push(m),
+            Err(e) => warn!("Couldn't route {} into Midah Microphone: {}", real, e),
+        }
+    } else {
+        warn!("No microphone found; Midah Microphone will carry sounds only");
+    }
+
+    if let Err(e) = pactl(&["set-default-source", SOURCE_NAME]) {
+        warn!("Couldn't make Midah Microphone the default input: {}", e);
+    }
+
+    crate::audio::mic::mic_mixer().set_sink(Some(Box::new(crate::audio::mic::linux_sink::PipeSink::new(MIX_NAME))));
+    info!("Midah Microphone is up (mic: {:?})", real_mic);
+    *RUNNING.lock().unwrap() = Some(Running { modules, mic: real_mic.unwrap_or_default(), previous_default });
+    Ok(())
+}
+
+/// Removes Midah Microphone and gives back the default input it took.
+pub fn stop() {
+    crate::audio::mic::mic_mixer().set_sink(None);
+    let Some(r) = RUNNING.lock().unwrap().take() else { return };
+    if default_source().as_deref() == Some(SOURCE_NAME) {
+        if let Some(prev) = r.previous_default.as_deref() {
+            let _ = pactl(&["set-default-source", prev]);
+        }
+    }
+    for m in r.modules.iter().rev() {
+        let _ = pactl(&["unload-module", &m.to_string()]);
+    }
+    info!("Midah Microphone removed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::process::Stdio;
+
+    fn tone_wav(path: &std::path::Path, freq: f32, secs: f32) {
+        let spec = hound::WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(path, spec).unwrap();
+        for i in 0..(44_100.0 * secs) as usize {
+            let s = ((i as f32 / 44_100.0 * freq * std::f32::consts::TAU).sin() * 0.4 * i16::MAX as f32) as i16;
+            w.write_sample(s).unwrap();
+            w.write_sample(s).unwrap();
+        }
+        w.finalize().unwrap();
+    }
+
+    /// Strength of one frequency in a mono 48 kHz signal.
+    fn goertzel(samples: &[f32], freq: f32) -> f32 {
+        let k = 2.0 * (std::f32::consts::TAU * freq / 48_000.0).cos();
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for &x in samples {
+            let s0 = x + k * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        (s1 * s1 + s2 * s2 - k * s1 * s2).sqrt() / samples.len() as f32
+    }
+
+    fn record(source: &str, secs: f32) -> Vec<f32> {
+        let mut child = Command::new("pacat")
+            .args(["--record", "--raw", &format!("--device={}", source), "--format=float32le", "--rate=48000", "--channels=1", "--latency-msec=10"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Drain while recording, or pacat stalls once the pipe buffer fills.
+        let mut stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
         });
+        std::thread::sleep(std::time::Duration::from_secs_f32(secs));
+        let _ = child.kill();
+        let _ = child.wait();
+        let bytes = reader.join().unwrap();
+        bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
     }
-    
-    #[cfg(target_os = "linux")]
-    {
-        let pipewire_available = check_pipewire_installation()
-            .map_err(|e| format!("Failed to check PipeWire installation: {}", e))?;
-        
-        if !pipewire_available {
-            return Ok(PipeWireStatus {
-                pipewire_available: false,
-                virtual_sink_available: false,
-                virtual_sink_name: None,
-                installation_message: Some(
-                    "PipeWire is not installed or not running. Please install PipeWire:\n\n\
-                    Ubuntu/Debian: sudo apt install pipewire pipewire-pulse\n\
-                    Fedora: sudo dnf install pipewire pipewire-pulseaudio\n\
-                    Arch: sudo pacman -S pipewire pipewire-pulse\n\n\
-                    After installation, you may need to restart your session.".to_string()
-                ),
-            });
-        }
-        
-        let virtual_sink_available = check_virtual_sink_exists()
-            .map_err(|e| format!("Failed to check virtual sink: {}", e))?;
-        
-        let virtual_sink_name = if virtual_sink_available {
-            get_virtual_sink_device()
-        } else {
-            None
-        };
-        
-        Ok(PipeWireStatus {
-            pipewire_available,
-            virtual_sink_available,
-            virtual_sink_name,
-            installation_message: None,
-        })
-    }
-}
 
-#[tauri::command]
-pub async fn setup_pipewire_virtual_sink() -> Result<String, String> {
-    #[cfg(not(target_os = "linux"))]
-    {
-        return Err("PipeWire virtual sink setup is only supported on Linux".to_string());
-    }
-    
-    #[cfg(target_os = "linux")]
-    {
-        let pipewire_available = check_pipewire_installation()
-            .map_err(|e| format!("Failed to check PipeWire: {}", e))?;
-        
-        if !pipewire_available {
-            return Err("PipeWire is not installed or not running. Please install PipeWire first.".to_string());
-        }
-        
-        let sink_exists = check_virtual_sink_exists()
-            .map_err(|e| format!("Failed to check existing virtual sink: {}", e))?;
-        
-        if sink_exists {
-            return Ok("Virtual sink already exists".to_string());
-        }
-        
-        // Create the virtual sink
-        create_virtual_sink()
-            .map_err(|e| format!("Failed to create virtual sink: {}", e))
-    }
-}
+    /// Needs a running PipeWire with pipewire-pulse. Run with `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn midah_microphone_carries_mic_and_sounds() {
+        // A stand-in "real" microphone that hums at 440 Hz.
+        let fake_out = load_module(&["module-null-sink", "sink_name=fake_out", "channel_map=front-left,front-right"]).unwrap();
+        let fake = load_module(&["module-remap-source", "master=fake_out.monitor", "source_name=fake_mic", "channel_map=front-left,front-right"]).unwrap();
+        pactl(&["set-default-source", "fake_mic"]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let hum = dir.path().join("hum.wav");
+        tone_wav(&hum, 440.0, 12.0);
+        let mut hum_player = Command::new("paplay").args(["--device=fake_out", hum.to_str().unwrap()]).spawn().unwrap();
 
-#[tauri::command]
-pub async fn remove_pipewire_virtual_sink() -> Result<String, String> {
-    #[cfg(not(target_os = "linux"))]
-    {
-        return Err("PipeWire virtual sink removal is only supported on Linux".to_string());
-    }
-    
-    #[cfg(target_os = "linux")]
-    {
-        remove_virtual_sink()
-            .map_err(|e| format!("Failed to remove virtual sink: {}", e))
+        start(None).unwrap();
+        assert_eq!(default_source().as_deref(), Some(SOURCE_NAME), "Midah Microphone should be the default input");
+        assert_eq!(running_mic().as_deref(), Some("fake_mic"));
+        assert!(list_sources().iter().any(|s| s.id == "fake_mic" && s.is_default), "the wrapped mic still reads as default");
+        assert!(!list_sources().iter().any(|s| s.id == SOURCE_NAME));
+
+        let beep = dir.path().join("beep.wav");
+        tone_wav(&beep, 1000.0, 8.0);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let src = crate::audio::SymphoniaAudioSource::new(beep.to_str().unwrap(), 0.0).unwrap();
+        crate::audio::mic::mic_mixer().play("beep", src, 1.0);
+
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let got = record(SOURCE_NAME, 4.0);
+        assert!(got.len() > 24_000, "recorded {} samples", got.len());
+        let tail = &got[got.len() / 4..];
+        let (mic, sound, off) = (goertzel(tail, 440.0), goertzel(tail, 1000.0), goertzel(tail, 700.0));
+        println!("440 Hz (mic) {:.4}  1000 Hz (sound) {:.4}  700 Hz (none) {:.4}", mic, sound, off);
+        assert!(mic > off * 10.0, "mic voice missing from Midah Microphone");
+        assert!(sound > off * 10.0, "sound missing from Midah Microphone");
+
+        stop();
+        assert_eq!(default_source().as_deref(), Some("fake_mic"), "default input restored");
+        let modules = pactl(&["list", "short", "modules"]).unwrap();
+        assert!(!modules.contains(SOURCE_NAME) && !modules.contains(MIX_NAME), "modules removed");
+
+        let _ = hum_player.kill();
+        let _ = pactl(&["unload-module", &fake.to_string()]);
+        let _ = pactl(&["unload-module", &fake_out.to_string()]);
     }
 }

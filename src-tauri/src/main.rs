@@ -23,6 +23,12 @@ pub const GITHUB_REPO: &str = "akramboussanni/midah";
 
 
 fn main() {
+    // Elevated helper run: put Midah's effect on (or take it off) a Windows microphone.
+    #[cfg(target_os = "windows")]
+    if let Some(code) = external::mic_windows::run_elevated_from_args() {
+        std::process::exit(code);
+    }
+
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::new(
             std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
@@ -30,7 +36,7 @@ fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-            std::thread::spawn(|| { audio::get_audio_manager(); });
+    std::thread::spawn(|| { audio::get_audio_manager(); });
     audio::get_audio_engine();
 
     tauri::Builder::default()
@@ -46,10 +52,7 @@ fn main() {
             }
             let db_path = app.path().app_data_dir().unwrap().join("soundboard.db");
             database::init_database(&db_path)?;
-            let youtube_api_key = database::get_setting("youtube_api_key")
-                .unwrap_or_else(|_| None)
-                .unwrap_or_else(|| String::new());
-            external::youtube::init_youtube_service(youtube_api_key)?;
+            std::thread::spawn(external::mic::start_on_launch);
 
             let mut event_receiver = init_hotkeys();
 
@@ -82,17 +85,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             audio::get_audio_devices,
-            audio::set_virtual_device,
             audio::set_output_device,
             audio::set_input_device,
             audio::get_virtual_volume,
             audio::set_virtual_volume,
             audio::get_output_volume,
             audio::set_output_volume,
-            audio::get_input_volume,
-            audio::set_input_volume,
-            audio::start_input_capture,
-            audio::stop_input_capture,
             audio::list_all_devices,
             audio::get_audio_status,
             audio::play_audio_file_command,
@@ -143,27 +141,21 @@ fn main() {
             app_handlers::download_dependencies,
             app_handlers::update_yt_dlp,
             external::shell::open_browser,
-            external::vbcable::check_virtual_cable,
-            external::vbcable::install_virtual_cable,
-            external::virtual_audio::check_virtual_audio_status,
-            external::virtual_audio::setup_virtual_audio,
-            #[cfg(target_os = "linux")]
-            external::pipewire::check_pipewire_status,
-            #[cfg(target_os = "linux")]
-            external::pipewire::setup_pipewire_virtual_sink,
-            #[cfg(target_os = "linux")]
-            external::pipewire::remove_pipewire_virtual_sink,
+            external::mic::get_mic_status,
+            external::mic::enable_mic,
+            external::mic::disable_mic,
             external::youtube::search_videos,
             external::youtube::get_video_info,
             external::youtube::get_video_info_by_url,
             external::youtube::download_video,
-            external::youtube::update_youtube_api_key,
-            external::youtube::get_youtube_api_key,
             updater::download_and_install_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri app")
-        .run(|_app_handle, _event| {
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                external::mic::shutdown();
+            }
         });
 }
 

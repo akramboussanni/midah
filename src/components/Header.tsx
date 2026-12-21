@@ -9,7 +9,6 @@ interface HeaderProps {
   outputVolume: number;
   onVirtualVolumeChange: (volume: number) => void;
   onOutputVolumeChange: (volume: number) => void;
-  onStopAllSounds: () => void;
 }
 
 export const Header = ({
@@ -17,7 +16,6 @@ export const Header = ({
   outputVolume,
   onVirtualVolumeChange,
   onOutputVolumeChange,
-  onStopAllSounds,
 }: HeaderProps) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [appVersion, setAppVersion] = useState<string>('0.0.0');
@@ -143,14 +141,6 @@ export const Header = ({
           </div>
           
           <div className="flex items-center space-x-6">
-
-            <button
-              onClick={onStopAllSounds}
-              className="bg-gray-700 hover:bg-gray-600 text-white px-3 py-1.5 rounded-lg transition-colors duration-200 text-sm font-mono"
-            >
-              Stop All
-            </button>
-
 
             <div className="flex items-center space-x-3">
               <Mic className="h-4 w-4 text-gray-400" />
