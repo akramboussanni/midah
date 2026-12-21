@@ -49,7 +49,7 @@ Looking for help? Open an issue on the GitHub or join the [discord server!](http
 ---
 
 ### Linux
-Support for Linux is now included in the app, including the updater. However, I am not supplying Linux build because nobody has requested it yet. If demand is there (if 1 person shoots me a DM or creates a GitHub issue) I will start testing this version and supplying builds.
+Linux builds (`.deb` and `.AppImage`) are on the [releases page](https://github.com/akramboussanni/midah/releases/latest). Midah needs PipeWire (or PulseAudio) and `pactl`.
 
 ### Requirements
 Windows 10 or 11 (Midah asks for admin once, to add itself to your microphone), or Linux with PipeWire and `pactl` (from pipewire-pulse). yt-dlp and ffmpeg are installed automatically; the webview runtime comes with your OS.
