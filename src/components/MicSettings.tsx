@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Mic } from 'lucide-react';
 import { MicStatus } from '../types';
+import { VoiceIsolation } from './VoiceIsolation';
 
 interface MicSettingsProps {
   status: MicStatus | null;
@@ -77,6 +78,9 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
                 <p className="font-mono text-xs text-gray-500">Windows will ask for permission, and audio cuts out for a second.</p>
               )}
               {error && <p className="font-mono text-xs text-red-400 whitespace-pre-wrap">{error}</p>}
+              {status.active && (
+                <VoiceIsolation busy={busy} onUpdateEffect={isWindows && wrapped ? () => onEnable(wrapped.id) : undefined} />
+              )}
               <div className="py-2">
                 <label className="block font-mono text-sm text-gray-300 mb-1">Sound volume in mic</label>
                 <div className="flex items-center gap-2">

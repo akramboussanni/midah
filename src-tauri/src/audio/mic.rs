@@ -4,7 +4,7 @@
 //! reads inside the Windows audio engine, the way Soundpad does it, with no virtual cable.
 //! Linux: the stream goes into the "Midah Microphone" PipeWire source, alongside the real mic.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,24 @@ pub trait MicSink: Send {
     fn set_gain(&mut self, _gain: f32) -> bool {
         false
     }
+    /// The next writes carry the isolated voice, which replaces the raw microphone.
+    fn mark_voice(&mut self) {}
+    /// Whether whatever reads this sink can swap the raw microphone for the isolated voice.
+    /// None: can't tell yet (on Windows, until an app opens the mic).
+    fn voice_support(&mut self) -> Option<bool> {
+        Some(true)
+    }
 }
+
+/// The isolated voice waiting to be mixed: 48 kHz mono. It arrives in bursts (the model works
+/// in blocks), so the mixer holds back PREBUFFER before it starts taking from it.
+struct LiveVoice {
+    queue: VecDeque<f32>,
+    primed: bool,
+}
+
+const VOICE_PREBUFFER: usize = RATE as usize * 60 / 1000;
+const VOICE_MAX: usize = RATE as usize * 250 / 1000;
 
 struct Voice {
     samples: Box<dyn Iterator<Item = f32> + Send>,
@@ -36,6 +53,7 @@ struct State {
     voices: HashMap<String, Voice>,
     master: f32,
     sink: Option<Box<dyn MicSink>>,
+    live: Option<LiveVoice>,
 }
 
 pub struct MicMixer {
@@ -44,7 +62,7 @@ pub struct MicMixer {
 
 impl MicMixer {
     fn new() -> Self {
-        let state = Arc::new(Mutex::new(State { voices: HashMap::new(), master: 1.0, sink: None }));
+        let state = Arc::new(Mutex::new(State { voices: HashMap::new(), master: 1.0, sink: None, live: None }));
         let thread_state = state.clone();
         std::thread::Builder::new()
             .name("midah-mic-mixer".into())
@@ -56,10 +74,34 @@ impl MicMixer {
     pub fn set_sink(&self, sink: Option<Box<dyn MicSink>>) {
         let mut st = self.state.lock().unwrap();
         st.sink = sink;
-        let master = st.master;
+        // The mixer applies the sound volume itself, so it never touches the voice.
         if let Some(s) = st.sink.as_mut() {
-            s.set_gain(master);
+            s.set_gain(1.0);
         }
+    }
+
+    /// Start or stop mixing the isolated voice (push_voice) into the mic.
+    pub fn set_live_voice(&self, on: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.live = if on { Some(LiveVoice { queue: VecDeque::new(), primed: false }) } else { None };
+    }
+
+    /// Isolated voice, 48 kHz mono.
+    pub fn push_voice(&self, samples: &[f32]) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(live) = st.live.as_mut() {
+            live.queue.extend(samples.iter().copied());
+            // A stall upstream mustn't turn into growing delay: drop the oldest.
+            while live.queue.len() > VOICE_MAX {
+                live.queue.pop_front();
+            }
+        }
+    }
+
+    /// Whether the sink can carry the voice (on Windows: the mic effect is new enough).
+    pub fn sink_voice_support(&self) -> Option<bool> {
+        let mut st = self.state.lock().unwrap();
+        st.sink.as_mut().and_then(|s| s.voice_support())
     }
 
     pub fn play(&self, sound_id: &str, source: crate::audio::SymphoniaAudioSource, volume: f32) {
@@ -87,12 +129,7 @@ impl MicMixer {
     }
 
     pub fn set_master(&self, volume: f32) {
-        let mut st = self.state.lock().unwrap();
-        st.master = volume.max(0.0);
-        let master = st.master;
-        if let Some(s) = st.sink.as_mut() {
-            s.set_gain(master);
-        }
+        self.state.lock().unwrap().master = volume.max(0.0);
     }
 }
 
@@ -106,7 +143,7 @@ fn mixer_loop(state: Arc<Mutex<State>>) {
     loop {
         std::thread::sleep(TICK);
         let mut st = state.lock().unwrap();
-        if st.voices.is_empty() || st.sink.is_none() {
+        if (st.voices.is_empty() && st.live.is_none()) || st.sink.is_none() {
             started = None;
             written_frames = 0;
             continue;
@@ -114,13 +151,15 @@ fn mixer_loop(state: Arc<Mutex<State>>) {
         let start = *started.get_or_insert_with(Instant::now);
         let target = ((start.elapsed() + LEAD).as_secs_f64() * RATE as f64) as u64;
 
-        while written_frames < target && !st.voices.is_empty() {
+        while written_frames < target && (!st.voices.is_empty() || st.live.is_some()) {
             buf.fill(0.0);
+            let master = st.master;
             let mut finished = Vec::new();
             for (id, voice) in st.voices.iter_mut() {
+                let gain = voice.volume * master;
                 for s in buf.iter_mut() {
                     match voice.samples.next() {
-                        Some(x) => *s += x * voice.volume,
+                        Some(x) => *s += x * gain,
                         None => {
                             finished.push(id.clone());
                             break;
@@ -131,17 +170,35 @@ fn mixer_loop(state: Arc<Mutex<State>>) {
             for id in finished {
                 st.voices.remove(&id);
             }
-            let State { sink, master, .. } = &mut *st;
-            if let Some(sink) = sink.as_mut() {
-                // Sinks that can't apply gain themselves get it baked in.
-                let gain = *master;
-                if !sink.set_gain(gain) {
-                    for s in buf.iter_mut() {
-                        *s *= gain;
+            let State { sink, live, .. } = &mut *st;
+            if let Some(live) = live.as_mut() {
+                if !live.primed && live.queue.len() >= VOICE_PREBUFFER {
+                    live.primed = true;
+                }
+                if live.primed {
+                    for f in 0..frames_per_chunk {
+                        match live.queue.pop_front() {
+                            Some(v) => {
+                                buf[f * 2] += v;
+                                buf[f * 2 + 1] += v;
+                            }
+                            None => {
+                                // Ran dry: wait for a full prebuffer again rather than stutter.
+                                live.primed = false;
+                                break;
+                            }
+                        }
                     }
                 }
+            }
+            // Only while voice actually flows does it replace the raw microphone.
+            let carrying_voice = live.as_ref().map_or(false, |l| l.primed);
+            if let Some(sink) = sink.as_mut() {
                 for s in buf.iter_mut() {
                     *s = s.clamp(-1.0, 1.0);
+                }
+                if carrying_voice {
+                    sink.mark_voice();
                 }
                 sink.write(&buf);
             }
@@ -217,10 +274,8 @@ pub mod windows_sink {
         pub fn new() -> Self {
             Self { mapping: open(), last_try: Some(Instant::now()), gain: 1.0 }
         }
-    }
 
-    impl MicSink for SectionSink {
-        fn write(&mut self, interleaved: &[f32]) {
+        fn reopen(&mut self) {
             if self.mapping.is_none() && self.last_try.map_or(true, |t| t.elapsed().as_millis() > 1000) {
                 self.last_try = Some(Instant::now());
                 self.mapping = open();
@@ -228,6 +283,27 @@ pub mod windows_sink {
                     m.ring.set_gain(self.gain);
                 }
             }
+        }
+    }
+
+    fn now_ms() -> u64 {
+        unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }
+    }
+
+    impl MicSink for SectionSink {
+        fn mark_voice(&mut self) {
+            if let Some(m) = &self.mapping {
+                m.ring.mark_voice(now_ms());
+            }
+        }
+
+        fn voice_support(&mut self) -> Option<bool> {
+            self.reopen();
+            self.mapping.as_ref().map(|m| m.ring.reader_caps() & micfeed::CAP_VOICE_REPLACE != 0)
+        }
+
+        fn write(&mut self, interleaved: &[f32]) {
+            self.reopen();
             if let Some(m) = &self.mapping {
                 m.ring.write(interleaved);
             }

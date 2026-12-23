@@ -23,6 +23,7 @@ Looking for help? Open an issue on the GitHub or join the [discord server!](http
 - **Playback volume**: Set an output device to hear your own audios. Control output, playback and individual audio volume.
 - **Local-only**: Play audio locally only and don't output it to your mic
 - **Plays straight into your mic**: no VB-Cable. On Windows, Midah adds itself to your microphone the way Soundpad does, so every app hears your sounds without picking a device. On Linux with PipeWire and WirePlumber 0.5+, it works the same way: apps recording from your mic get your sounds too. Older setups get a "Midah Microphone" that becomes your default input while Midah is open.
+- **Remove other voices**: optional voice isolation on your mic with [VoxLock](https://github.com/arbazsiddiqui/voxlock), so only your voice goes through, not people or noise around you. Your sounds are added after it, so they're never cut. The model (about 80 MB) downloads the first time you turn it on and runs on your CPU.
 - **YouTube Integration**: Search and import audio directly from YouTube, no API key. Downloads use `yt-dlp` and `ffmpeg`, which are automatically installed.
 
 ### User Interface
@@ -61,3 +62,8 @@ Windows 10 or 11 (Midah asks for admin once, to add itself to your microphone), 
 4. run `npm install`
 5. run `npm run tauri dev` to test, run `npm run tauri build` to build
    
+
+
+## Credits
+- [VoxLock](https://github.com/arbazsiddiqui/voxlock) by Arbaz Siddiqui (Apache-2.0), fine-tuned from the REAL-TSE WeSep baseline by Ke Zhang. Midah's `crates/voxlock` is a Rust port of its streaming code.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT), downloaded when voice isolation is turned on.

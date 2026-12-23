@@ -21,6 +21,15 @@ pub const MAX_LEAD_FRAMES: u64 = 4_800; // 100 ms
 /// Name of the section on Windows. The microphone effect runs as a service, so it creates the
 /// section in the global namespace and the app opens it.
 pub const WINDOWS_SECTION_NAME: &str = "Global\\MidahMicFeed";
+/// The raw microphone, written by the effect and read by the app (same layout, the other way),
+/// for voice isolation. Only written while the app reads it.
+pub const WINDOWS_MIC_UP_NAME: &str = "Global\\MidahMicUp";
+
+/// Set by an effect that can swap the microphone for the app's isolated voice.
+pub const CAP_VOICE_REPLACE: u64 = 1;
+/// The effect keeps using the app's isolated voice for this long after the app last wrote it,
+/// then goes back to the raw microphone.
+pub const VOICE_STALE_MS: u64 = 250;
 
 #[repr(C)]
 pub struct Header {
@@ -35,7 +44,12 @@ pub struct Header {
     pub write_frame: AtomicU64,
     /// Milliseconds counter bumped by readers while a microphone is open.
     pub reader_heartbeat: AtomicU64,
-    _reserved: [u64; 4],
+    /// Main feed only: bumped by the app while the ring carries the isolated voice, so the
+    /// effect replaces the raw microphone with it. 0 = never.
+    pub voice_heartbeat: AtomicU64,
+    /// Main feed only: what the effect reading it can do (CAP_* bits).
+    pub reader_caps: AtomicU64,
+    _reserved: [u64; 2],
 }
 
 pub const HEADER_BYTES: usize = std::mem::size_of::<Header>();
@@ -123,6 +137,25 @@ impl Ring {
         beat != 0 && now_ms.saturating_sub(beat) <= within_ms
     }
 
+    /// Writer: the ring now carries the isolated voice (call on every write while it does).
+    pub fn mark_voice(&self, now_ms: u64) {
+        self.header().voice_heartbeat.store(now_ms.max(1), Ordering::Relaxed);
+    }
+
+    /// Reader: should the raw microphone be replaced by what the ring carries?
+    pub fn voice_active(&self, now_ms: u64) -> bool {
+        let beat = self.header().voice_heartbeat.load(Ordering::Relaxed);
+        beat != 0 && now_ms.saturating_sub(beat) <= VOICE_STALE_MS
+    }
+
+    pub fn set_reader_caps(&self, caps: u64) {
+        self.header().reader_caps.fetch_or(caps, Ordering::Relaxed);
+    }
+
+    pub fn reader_caps(&self) -> u64 {
+        self.header().reader_caps.load(Ordering::Relaxed)
+    }
+
     fn frame(&self, frame: u64) -> (f32, f32) {
         let mask = (CAPACITY_FRAMES - 1) as u64;
         let idx = (frame & mask) as usize * 2;
@@ -145,8 +178,13 @@ impl Reader {
     /// Add up to `frames` frames of ring audio onto `out` (interleaved, `out_channels` wide).
     /// Returns true if anything was added.
     pub fn mix_into(&mut self, ring: &Ring, out: &mut [f32], out_channels: usize, frames: usize, now_ms: u64) -> bool {
+        self.mix_count(ring, out, out_channels, frames, now_ms) > 0
+    }
+
+    /// Like mix_into, returning how many frames were added (fewer than asked when caught up).
+    pub fn mix_count(&mut self, ring: &Ring, out: &mut [f32], out_channels: usize, frames: usize, now_ms: u64) -> usize {
         if out_channels == 0 || !ring.is_valid() {
-            return false;
+            return 0;
         }
         ring.header().reader_heartbeat.store(now_ms.max(1), Ordering::Relaxed);
         let w = ring.write_frame();
@@ -157,7 +195,7 @@ impl Reader {
             _ => (w as f64 - lead_target).max(0.0),
         };
         let gain = ring.gain();
-        let mut added = false;
+        let mut added = 0usize;
         for f in 0..frames {
             // Need pos and pos+1 available for interpolation.
             if pos + 1.0 >= w as f64 {
@@ -181,11 +219,61 @@ impl Reader {
                     }
                 }
             }
-            added = true;
+            added += 1;
             pos += self.step;
         }
         self.pos = Some(pos);
         added
+    }
+}
+
+/// Writes audio of any rate and channel count into a ring as 48 kHz stereo (used by the
+/// effect to send the raw microphone up). Real-time safe: no allocation.
+pub struct UpWriter {
+    step: f64,
+    pos: f64,
+    last: (f32, f32),
+}
+
+impl UpWriter {
+    pub fn new(in_rate: u32) -> Self {
+        Self { step: in_rate.max(1) as f64 / SAMPLE_RATE as f64, pos: 0.0, last: (0.0, 0.0) }
+    }
+
+    pub fn write(&mut self, ring: &Ring, input: &[f32], in_channels: usize) {
+        if in_channels == 0 || !ring.is_valid() {
+            return;
+        }
+        let frames = input.len() / in_channels;
+        let get = |i: usize| -> (f32, f32) {
+            let f = &input[i * in_channels..(i + 1) * in_channels];
+            if in_channels == 1 { (f[0], f[0]) } else { (f[0], f[1]) }
+        };
+        let mut out = [0.0f32; 512];
+        let mut n = 0;
+        // pos is the position of the next output frame, in input frames, relative to this
+        // block; -1..0 interpolates from the previous block's last frame.
+        while frames > 0 && self.pos <= frames as f64 - 1.0 {
+            let i = self.pos.floor();
+            let t = (self.pos - i) as f32;
+            let a = if i < 0.0 { self.last } else { get(i as usize) };
+            let b = get(((i + 1.0).max(0.0) as usize).min(frames - 1));
+            out[n] = a.0 + (b.0 - a.0) * t;
+            out[n + 1] = a.1 + (b.1 - a.1) * t;
+            n += 2;
+            if n == out.len() {
+                ring.write(&out[..n]);
+                n = 0;
+            }
+            self.pos += self.step;
+        }
+        if n > 0 {
+            ring.write(&out[..n]);
+        }
+        if frames > 0 {
+            self.last = get(frames - 1);
+            self.pos -= frames as f64;
+        }
     }
 }
 
@@ -227,6 +315,37 @@ mod tests {
         // Started TARGET_LEAD_FRAMES behind the writer, read 480 of them.
         assert!((reader.pos.unwrap() - (20_000.0 - TARGET_LEAD_FRAMES as f64 + 480.0)).abs() < 1e-9);
         assert!((out[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn up_writer_converts_rate_and_channels() {
+        let mut mem = block();
+        let ring = unsafe { Ring::from_raw(mem.as_mut_ptr() as *mut u8) };
+        ring.init_if_needed();
+        // 48 kHz stereo passes through unchanged, across block boundaries.
+        let mut w = UpWriter::new(48_000);
+        let input: Vec<f32> = (0..2000).map(|i| i as f32).collect();
+        for c in input.chunks(300) {
+            w.write(&ring, c, 2);
+        }
+        assert_eq!(ring.write_frame(), 1000);
+        assert_eq!(ring.frame(10), (20.0, 21.0));
+        assert_eq!(ring.frame(999), (1998.0, 1999.0));
+        // 16 kHz mono comes out 3x as many stereo frames, a ramp stays a ramp.
+        let mut mem = block();
+        let ring = unsafe { Ring::from_raw(mem.as_mut_ptr() as *mut u8) };
+        ring.init_if_needed();
+        let mut w = UpWriter::new(16_000);
+        let input: Vec<f32> = (0..1000).map(|i| i as f32).collect();
+        for c in input.chunks(160) {
+            w.write(&ring, c, 1);
+        }
+        let n = ring.write_frame();
+        assert!((2995..=3000).contains(&n), "{n}");
+        for f in 1..n - 1 {
+            let (l, r) = ring.frame(f);
+            assert!((l - f as f32 / 3.0).abs() < 1e-3 && l == r, "frame {f}: {l}");
+        }
     }
 
     #[test]

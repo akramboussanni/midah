@@ -52,7 +52,8 @@ fn main() {
             }
             let db_path = app.path().app_data_dir().unwrap().join("soundboard.db");
             database::init_database(&db_path)?;
-            std::thread::spawn(external::mic::start_on_launch);
+            let app_for_mic = app.handle().clone();
+            std::thread::spawn(move || external::mic::start_on_launch(app_for_mic));
 
             let mut event_receiver = init_hotkeys();
 
@@ -144,6 +145,9 @@ fn main() {
             external::mic::get_mic_status,
             external::mic::enable_mic,
             external::mic::disable_mic,
+            audio::voice::get_voice_status,
+            audio::voice::set_voice_isolation,
+            audio::voice::relearn_voice,
             external::youtube::search_videos,
             external::youtube::get_video_info,
             external::youtube::get_video_info_by_url,
