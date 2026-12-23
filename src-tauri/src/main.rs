@@ -29,6 +29,16 @@ fn main() {
         std::process::exit(code);
     }
 
+    // WebKitGTK dies with "Error 71 (Protocol error)" on Wayland with NVIDIA's explicit sync.
+    // Set before any thread or GTK starts; a value set by the user wins.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::path::Path::new("/proc/driver/nvidia/version").exists()
+        && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
+    {
+        std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+    }
+
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::new(
             std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()),
