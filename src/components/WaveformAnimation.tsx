@@ -20,7 +20,7 @@ export const WaveformAnimation = ({ isPlaying, size = 'medium' }: WaveformAnimat
             <div
               key={i}
               className={`${barWidth} rounded-full transition-colors duration-200 ${
-                isPlaying ? 'bg-white' : 'bg-gray-600'
+                isPlaying ? 'bg-fg' : 'bg-control'
               }`}
               style={{
                 height: isPlaying ? waveHeight : '4px',

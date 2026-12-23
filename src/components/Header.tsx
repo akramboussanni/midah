@@ -4,12 +4,17 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useUpdater } from '../hooks/useUpdater';
+import { MicStatus } from '../types';
+import { VoiceIsolation } from './VoiceIsolation';
 
 interface HeaderProps {
   virtualVolume: number;
   outputVolume: number;
   onVirtualVolumeChange: (volume: number) => void;
   onOutputVolumeChange: (volume: number) => void;
+  micStatus: MicStatus | null;
+  micBusy: boolean;
+  onUpdateMicEffect: (deviceId: string) => void;
 }
 
 export const Header = ({
@@ -17,6 +22,9 @@ export const Header = ({
   outputVolume,
   onVirtualVolumeChange,
   onOutputVolumeChange,
+  micStatus,
+  micBusy,
+  onUpdateMicEffect,
 }: HeaderProps) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [appVersion, setAppVersion] = useState<string>('0.0.0');
@@ -98,20 +106,21 @@ export const Header = ({
     }
   };
 
+  const windowsMic = micStatus?.platform === 'windows' ? micStatus.devices.find(d => d.enabled) : undefined;
+
   return (
-    <header className="glass border-b border-gray-800 flex-shrink-0 z-50" style={{ background: '#0a0d13' }}>
+    <header className="relative flex-shrink-0 z-30">
 
       <div 
-        className="h-8 border-b border-gray-800 flex items-center justify-between px-4 title-bar"
-        style={{ background: '#090b10' }}
+        className="h-8 border-b border-line flex items-center justify-between px-4 title-bar"
         onMouseDown={handleTitleBarMouseDown}
         onDoubleClick={handleTitleBarDoubleClick}
       >
         <div className="flex items-center space-x-2">
           <div className="relative">
-            <Music className="h-4 w-4 text-white" />
+            <Music className="h-4 w-4 text-fg" />
           </div>
-          <span className="text-sm text-gray-300">Midah Soundboard</span>
+          <span className="text-sm text-fg">Midah Soundboard</span>
         </div>
         <div className="flex items-center space-x-2">
           <button
@@ -122,7 +131,7 @@ export const Header = ({
                 console.error('Failed to open Discord link:', error);
               }
             }}
-            className="px-2 py-0.5 text-sm text-gray-400 hover:text-white hover:bg-gray-700 rounded mr-1 flex items-center space-x-1"
+            className="px-2 py-0.5 text-sm text-dim hover:text-fg hover:bg-control-hover rounded mr-1 flex items-center space-x-1"
             title="Join our Discord server"
           >
             <MessageCircle className="h-3 w-3" />
@@ -131,7 +140,7 @@ export const Header = ({
           {visible && update && (
             <button
               onClick={() => setShowDialog(true)}
-              className="rounded bg-white px-2 text-sm text-black hover:bg-gray-200 mr-1"
+              className="rounded bg-fg px-2 text-sm text-page hover:bg-dim mr-1"
               title={update.is_linux ? `New version v${update.version} available` : `Update to v${update.version}`}
             >
               {update.is_linux ? `New v${update.version}` : `Update v${update.version}`}
@@ -139,21 +148,21 @@ export const Header = ({
           )}
           <button
             onClick={handleMinimize}
-            className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-white hover:bg-gray-700 rounded transition-colors duration-200"
+            className="w-6 h-6 flex items-center justify-center text-dim hover:text-fg hover:bg-control-hover rounded transition-colors duration-200"
             title="Minimize"
           >
             <Minus className="h-3 w-3" />
           </button>
           <button
             onClick={handleMaximize}
-            className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-white hover:bg-gray-700 rounded transition-colors duration-200"
+            className="w-6 h-6 flex items-center justify-center text-dim hover:text-fg hover:bg-control-hover rounded transition-colors duration-200"
             title={isMaximized ? "Restore" : "Maximize"}
           >
             {isMaximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
           </button>
           <button
             onClick={handleClose}
-            className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-white hover:bg-red-600 rounded transition-colors duration-200"
+            className="w-6 h-6 flex items-center justify-center text-dim hover:text-fg hover:bg-danger rounded transition-colors duration-200"
             title="Close"
           >
             <X className="h-3 w-3" />
@@ -166,18 +175,22 @@ export const Header = ({
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="relative">
-              <Music className="h-6 w-6 text-white" />
+              <Music className="h-6 w-6 text-fg" />
             </div>
             <div>
-              <h1 className="text-base font-medium leading-tight text-white">midah</h1>
-              <p className="text-xs text-gray-400">v{appVersion}</p>
+              <h1 className="text-base font-medium leading-tight text-fg">midah</h1>
+              <p className="text-xs text-dim">v{appVersion}</p>
             </div>
           </div>
           
           <div className="flex items-center space-x-6">
-
+            <VoiceIsolation
+              micActive={!!micStatus?.active}
+              busy={micBusy}
+              onUpdateEffect={windowsMic ? () => onUpdateMicEffect(windowsMic.id) : undefined}
+            />
             <div className="flex items-center space-x-3">
-              <Mic className="h-4 w-4 text-gray-400" />
+              <Mic className="h-4 w-4 text-dim" />
               <input
                 type="range"
                 min="0"
@@ -187,14 +200,14 @@ export const Header = ({
                 onChange={(e) => onVirtualVolumeChange(parseFloat(e.target.value))}
                 className="w-24"
               />
-              <span className="text-xs text-gray-400 w-8">
+              <span className="text-xs text-dim w-8">
                 {Math.round(virtualVolume * 100)}%
               </span>
             </div>
 
 
             <div className="flex items-center space-x-3">
-              <Volume2 className="h-4 w-4 text-gray-400" />
+              <Volume2 className="h-4 w-4 text-dim" />
               <input
                 type="range"
                 min="0"
@@ -204,7 +217,7 @@ export const Header = ({
                 onChange={(e) => onOutputVolumeChange(parseFloat(e.target.value))}
                 className="w-24"
               />
-              <span className="text-xs text-gray-400 w-8">
+              <span className="text-xs text-dim w-8">
                 {Math.round(outputVolume * 100)}%
               </span>
             </div>
@@ -214,20 +227,20 @@ export const Header = ({
       {showDialog && update && typeof document !== 'undefined' && createPortal(
         (
           <div className="fixed inset-0 z-[1000] flex items-center justify-center">
-            <div className="absolute inset-0 bg-black/70" onClick={() => { setShowDialog(false); }} />
-            <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-2xl w-full mx-4 p-4">
+            <div className="absolute inset-0 bg-black/60" onClick={() => { setShowDialog(false); }} />
+            <div className="popup relative max-w-2xl w-full mx-4 p-4">
               <div className="flex items-center justify-between mb-2">
                 <h3 className="text-base font-medium">Update v{update.version}</h3>
-                <button onClick={() => { setShowDialog(false); dismiss(); }} className="text-gray-400 hover:text-gray-200">
+                <button onClick={() => { setShowDialog(false); dismiss(); }} className="text-dim hover:text-fg">
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <div className="max-h-[50vh] overflow-y-auto p-3 rounded bg-gray-800/40 border border-gray-700">
-                <pre className="whitespace-pre-wrap break-words text-sm text-gray-200">{update.changelog}</pre>
+              <div className="max-h-[50vh] overflow-y-auto ">
+                <pre className="whitespace-pre-wrap break-words text-sm text-fg">{update.changelog}</pre>
               </div>
               {update.is_linux && (
-                <div className="mt-3 p-3 rounded bg-blue-900/20 border border-blue-800/30">
-                  <p className="text-sm text-gray-300">
+                <div className="mt-3">
+                  <p className="text-sm text-fg">
                     Click "View Release" to see the latest version and download instructions. Autoinstaller is not available on Linux.
                   </p>
                 </div>

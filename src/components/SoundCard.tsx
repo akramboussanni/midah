@@ -89,15 +89,15 @@ export const SoundCard = ({
                 {sound.display_name || sound.name}
               </h3>
               {sound.display_name && (
-                <p className="text-xs text-gray-400 truncate">
+                <p className="text-xs text-dim truncate">
                   {sound.name}
                 </p>
               )}
             </div>
             {isPlayingLocalOnly && (
               <div className="relative group">
-                <Headphones className="h-3 w-3 text-white flex-shrink-0 mr-2" />
-                <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-gray-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-10">
+                <Headphones className="h-3 w-3 text-fg flex-shrink-0 mr-2" />
+                <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-control text-fg text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-10">
                   Playing locally only
                 </div>
               </div>
@@ -108,12 +108,12 @@ export const SoundCard = ({
         <div className="flex items-center space-x-2">
           <button
             onClick={() => isPlaying ? onStop(sound.id) : onPlay(sound.id)}
-            className="p-2 rounded-lg bg-gray-800/50 hover:bg-gray-700/50 transition-colors duration-200 flex-shrink-0"
+            className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
           >
             {isPlaying ? (
-              <Square className="h-4 w-4 text-white" />
+              <Square className="h-4 w-4 text-fg" />
             ) : (
-              <Play className="h-4 w-4 text-gray-400" />
+              <Play className="h-4 w-4 text-dim" />
             )}
           </button>
 
@@ -144,7 +144,7 @@ export const SoundCard = ({
       )}
 
       {!isPlaying && duration > 0 && (
-        <div className="flex items-center gap-1 mb-3 text-xs text-gray-400">
+        <div className="flex items-center gap-1 mb-3 text-xs text-dim">
           <Clock className="h-3 w-3" />
           <span>{formatTime(duration)}</span>
         </div>
@@ -158,7 +158,7 @@ export const SoundCard = ({
         />
         {sound.hotkey && (
           <div className="flex items-center justify-end">
-            <span className="bg-gray-800 px-2 py-1 rounded text-xs border border-gray-700 text-gray-400">
+            <span className="bg-control px-2 py-1 rounded text-xs border border-line text-dim">
               {hotkeyToString(sound.hotkey)}
             </span>
           </div>

@@ -59,10 +59,10 @@ export const SoundControls = ({
           <button
             ref={menuBtnRef}
             onClick={() => setIsMenuOpen(!isMenuOpen)}
-            className="p-2 rounded-lg bg-gray-800/50 hover:bg-gray-700/50 transition-colors duration-200"
+            className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200"
             aria-label="More options"
           >
-            <MoreVertical className="h-3 w-3 text-gray-400" />
+            <MoreVertical className="h-3 w-3 text-dim" />
           </button>
           {isMenuOpen && (
             <SoundCardMenu
@@ -95,10 +95,10 @@ export const SoundControls = ({
         <button
           ref={menuBtnRef}
           onClick={() => setIsMenuOpen(!isMenuOpen)}
-          className="p-2 rounded-lg bg-gray-800/50 hover:bg-gray-700/50 transition-colors duration-200 flex-shrink-0"
+          className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
           aria-label="More options"
         >
-          <MoreVertical className="h-4 w-4 text-gray-400" />
+          <MoreVertical className="h-4 w-4 text-dim" />
         </button>
         {isMenuOpen && (
           <SoundCardMenu

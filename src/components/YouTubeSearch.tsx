@@ -11,8 +11,8 @@ interface YouTubeSearchProps {
 
 const Message = ({ title, children }: { title: string; children?: ReactNode }) => (
   <div className="py-16 text-center">
-    <p className="text-sm text-gray-200">{title}</p>
-    {children && <div className="mt-1 text-sm text-gray-400">{children}</div>}
+    <p className="text-sm text-fg">{title}</p>
+    {children && <div className="mt-1 text-sm text-dim">{children}</div>}
   </div>
 );
 
@@ -86,9 +86,9 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
 
   if (!areAllDependenciesAvailable()) {
     return (
-      <div className="panel max-w-2xl">
+      <div className="max-w-2xl">
         <h2 className="text-base font-medium">Set up YouTube downloads</h2>
-        <p className="mt-1 text-sm text-gray-400">
+        <p className="mt-1 text-sm text-dim">
           Midah needs {getMissingDependencies().join(' and ')} to download audio. They're saved in Midah's own folder.
         </p>
         <div className="mt-4 flex gap-2">
@@ -111,7 +111,7 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
       <div>
         <div className="flex items-center gap-2">
           <div className="relative w-full max-w-xl">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-500 pointer-events-none" />
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-dim pointer-events-none" />
             <input
               type="text"
               aria-label="Search YouTube"
@@ -130,7 +130,7 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
                 type="button"
                 onClick={handleClear}
                 title="Clear"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-200"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-fg"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -139,7 +139,7 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
           <button onClick={handleSearch} disabled={isSearching || !searchInput.trim()} className="btn btn-light h-10">
             {isSearching ? 'Searching…' : 'Search'}
           </button>
-          <button onClick={() => setShowHelp(true)} className="ml-auto text-sm text-gray-400 hover:text-gray-200">
+          <button onClick={() => setShowHelp(true)} className="ml-auto text-sm text-dim hover:text-fg">
             Downloads not working?
           </button>
         </div>
@@ -148,7 +148,7 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
 
       {hasResults && (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-8">
             {searchResults.map(video => (
               <VideoCard
                 key={video.id}
@@ -184,17 +184,17 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
 
       {showHelp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/70" onClick={() => setShowHelp(false)} />
-          <div role="dialog" aria-label="Downloads not working?" className="panel relative w-full max-w-md">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setShowHelp(false)} />
+          <div role="dialog" aria-label="Downloads not working?" className="popup relative w-full max-w-md p-5">
             <h2 className="text-base font-medium">Downloads not working?</h2>
-            <p className="mt-2 text-sm text-gray-300">
+            <p className="mt-2 text-sm text-fg">
               YouTube changes often, and yt-dlp, the downloader Midah uses, has to catch up. Updating it fixes most failures.
             </p>
-            <p className="mt-2 text-sm text-gray-400">
+            <p className="mt-2 text-sm text-dim">
               Private, age-restricted and region-locked videos can't be downloaded.
             </p>
             {updateResult && (
-              <p role="status" className={`mt-3 ${updateResult.ok ? 'text-sm text-gray-200' : 'error-text'}`}>{updateResult.text}</p>
+              <p role="status" className={`mt-3 ${updateResult.ok ? 'text-sm text-fg' : 'error-text'}`}>{updateResult.text}</p>
             )}
             <div className="mt-5 flex justify-end gap-2">
               <button onClick={() => setShowHelp(false)} className="btn">Close</button>

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { MicStatus } from '../types';
 import { Select } from './Select';
-import { VoiceIsolation } from './VoiceIsolation';
 
 interface MicSettingsProps {
   status: MicStatus | null;
@@ -22,16 +21,16 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
   const selectedDevice = devices.find(d => d.id === selected);
 
   return (
-    <div className="panel">
+    <div className="section">
       <h3 className="text-base font-medium">Microphone</h3>
       <div className="space-y-4 mt-4">
-          {!status && <p className="text-sm text-gray-400">Checking…</p>}
+          {!status && <p className="text-sm text-dim">Checking…</p>}
           {status && !status.supported && (
-            <p className="text-sm text-yellow-300">{status.message}</p>
+            <p className="text-sm text-fg">{status.message}</p>
           )}
           {status?.supported && (
             <>
-              <p className="text-sm text-gray-300">
+              <p className="text-sm text-fg">
                 {status.active
                   ? isWindows || status.mode === 'filter'
                     ? `Sounds play through ${wrapped?.label ?? 'your microphone'}.`
@@ -39,7 +38,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
                   : 'Sounds aren\'t reaching a microphone yet.'}
               </p>
               <div className="flex items-center justify-between py-2 gap-3">
-                <span className="text-sm text-gray-300">{isWindows ? 'Microphone' : 'Your microphone'}</span>
+                <span className="text-sm text-fg">{isWindows ? 'Microphone' : 'Your microphone'}</span>
                 <Select
                   label={isWindows ? 'Microphone' : 'Your microphone'}
                   value={selected}
@@ -63,14 +62,11 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
                 )}
               </div>
               {isWindows && !selectedDevice?.enabled && (
-                <p className="text-sm text-gray-500">Windows will ask for permission, and audio cuts out for a second.</p>
+                <p className="text-sm text-dim">Windows will ask for permission, and audio cuts out for a second.</p>
               )}
               {error && <p role="alert" className="error-text whitespace-pre-wrap">{error}</p>}
-              {status.active && (
-                <VoiceIsolation busy={busy} onUpdateEffect={isWindows && wrapped ? () => onEnable(wrapped.id) : undefined} />
-              )}
               <div className="py-2">
-                <label className="block text-sm text-gray-300 mb-1">Sound volume in mic</label>
+                <label className="block text-sm text-fg mb-1">Sound volume in mic</label>
                 <div className="flex items-center gap-2">
                   <input
                     type="range"
@@ -81,7 +77,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
                     onChange={e => onMicVolumeChange(parseFloat(e.target.value))}
                     className="w-full"
                   />
-                  <span className="text-xs text-gray-400 min-w-[32px] text-right">{Math.round(micVolume * 100)}%</span>
+                  <span className="text-xs text-dim min-w-[32px] text-right">{Math.round(micVolume * 100)}%</span>
                 </div>
               </div>
             </>

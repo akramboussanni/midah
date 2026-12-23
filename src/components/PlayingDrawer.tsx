@@ -50,26 +50,26 @@ export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, sou
   return (
     <>
       {open && (
-        <div className="fixed inset-0 bg-black/50 z-40" onClick={onClose} />
+        <div className="fixed inset-0 bg-black/60 z-40" onClick={onClose} />
       )}
-      <div className={`fixed top-0 right-0 h-full w-80 bg-[#0b0e14] border-l border-gray-800 transform transition-transform duration-200 z-50 ${open ? 'translate-x-0' : 'translate-x-full'}`}>
-      <div className="flex items-center justify-between p-4 border-b border-gray-800">
-        <h3 className="text-base font-medium text-white">Now playing</h3>
+      <div className={`fixed top-0 right-0 h-full w-80 bg-raised border-l border-line transform transition-transform duration-200 z-50 ${open ? 'translate-x-0' : 'translate-x-full'}`}>
+      <div className="flex items-center justify-between p-4 border-b border-line">
+        <h3 className="text-base font-medium text-fg">Now playing</h3>
         <div className="flex items-center gap-2">
           {playingIds.length > 0 && onStopAll && (
             <button
               onClick={onStopAll}
               className="btn btn-danger"
             >
-              Stop All
+              Stop all
             </button>
           )}
-          <button onClick={onClose} className="p-1 rounded hover:bg-gray-800"><X className="h-4 w-4 text-gray-400" /></button>
+          <button onClick={onClose} className="p-1 rounded hover:bg-control"><X className="h-4 w-4 text-dim" /></button>
         </div>
       </div>
-      <div className="p-3 space-y-3 overflow-y-auto h-full">
+      <div className="px-4 divide-y divide-line overflow-y-auto h-full">
         {playingIds.length === 0 && (
-          <div className="text-sm text-gray-400">No sounds playing</div>
+          <div className="py-4 text-sm text-dim">No sounds playing</div>
         )}
         {playingIds.map(id => {
           const sound = soundsLookup.get(id);
@@ -77,15 +77,15 @@ export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, sou
           const duration = sound.duration || 0;
           const currentTime = positions[id] ?? 0;
           return (
-            <div key={id} className="bg-gray-900/40 border border-gray-800 rounded-lg p-3">
+            <div key={id} className="py-4">
               <div className="flex items-center justify-between mb-2 gap-2">
-                <div className="truncate text-sm font-medium text-white" title={sound.name}>{sound.name}</div>
+                <div className="truncate text-sm font-medium text-fg" title={sound.name}>{sound.name}</div>
                 <button
                   onClick={() => onStop && onStop(id)}
-                  className="p-2 rounded-lg bg-gray-800/50 hover:bg-gray-700/50 transition-colors duration-200 flex-shrink-0"
+                  className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
                   title="Stop"
                 >
-                  <Square className="h-4 w-4 text-white" />
+                  <Square className="h-4 w-4 text-fg" />
                 </button>
               </div>
               <PlaybackProgress 

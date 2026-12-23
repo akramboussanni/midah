@@ -48,16 +48,16 @@ export const PlaybackProgress: React.FC<PlaybackProgressProps> = ({ duration, cu
 
   return (
     <div className="w-full">
-      <div className="flex items-center justify-between text-xs text-gray-400 mb-1">
+      <div className="flex items-center justify-between text-xs text-dim mb-1">
         <span>{formatTime(timeNow)}</span>
         <span>{formatTime(duration)}</span>
       </div>
       <div 
-        className={`w-full rounded-full h-1 ${disabled ? 'bg-gray-800' : 'bg-gray-800 cursor-pointer'}`}
+        className={`w-full rounded-full h-1 ${disabled ? 'bg-control' : 'bg-control cursor-pointer'}`}
         onClick={handleClick}
       >
         <div 
-          className="bg-white h-1 rounded-full transition-all duration-100"
+          className="bg-fg h-1 rounded-full transition-all duration-100"
           style={{ width: `${Math.min(progress, 100)}%` }}
         />
       </div>

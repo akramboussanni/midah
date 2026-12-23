@@ -17,9 +17,9 @@ export const VolumeSlider: React.FC<VolumeSliderProps> = ({ value, onChange, onD
 
   return (
     <div className={`flex items-center space-x-2 p-2 rounded border volume-control w-full ${
-      isDragging ? 'bg-gray-700/50 border-gray-600/50' : 'bg-gray-800/30 border-gray-700/30'
+      isDragging ? 'bg-control border-line' : 'border-line'
     }`}>
-      <Volume2 className={`h-3 w-3 flex-shrink-0 ${isDragging ? 'text-white' : 'text-gray-400'}`} />
+      <Volume2 className={`h-3 w-3 flex-shrink-0 ${isDragging ? 'text-fg' : 'text-dim'}`} />
       <input
         type="range"
         min={0}
@@ -40,10 +40,10 @@ export const VolumeSlider: React.FC<VolumeSliderProps> = ({ value, onChange, onD
         }}
         onMouseLeave={() => setDragging(false)}
         onClick={(e) => e.stopPropagation()}
-        className="flex-1 h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer slider min-w-0"
+        className="flex-1 min-w-0"
         style={{ pointerEvents: 'auto' }}
       />
-      <span className="text-xs text-gray-400 w-8 flex-shrink-0">
+      <span className="text-xs text-dim w-8 flex-shrink-0">
         {Math.round(value * 100)}%
       </span>
     </div>

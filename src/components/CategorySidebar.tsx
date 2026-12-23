@@ -29,10 +29,10 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
 
   return (
     <>
-    <div className="w-64 border-r border-gray-800 h-full overflow-y-auto" style={{ background: '#0a0d13' }}>
+    <div className="w-64 border-r border-line h-full overflow-y-auto">
       <div className="p-4">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base font-medium text-white flex items-center space-x-2">
+          <h3 className="text-base font-medium text-fg flex items-center space-x-2">
             <Layers className="h-5 w-5" />
             <span>Categories</span>
           </h3>
@@ -41,7 +41,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
               setShowNewCategoryInput(true);
               setNewCategoryName('');
             }}
-            className="p-1 text-gray-400 hover:text-white hover:bg-gray-800/50 rounded transition-colors duration-200"
+            className="p-1 text-dim hover:text-fg hover:bg-control rounded transition-colors duration-200"
             title="Create new category"
           >
             <Plus className="h-4 w-4" />
@@ -49,7 +49,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
         </div>
 
         {showNewCategoryInput && (
-          <div className="mb-3 p-3 bg-gray-800/30 rounded-lg border border-gray-700/30">
+          <div className="mb-4">
             <input
               type="text"
               value={newCategoryName}
@@ -98,11 +98,11 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
             
             return (
               <div key={category} className={`flex items-center justify-between p-2 rounded-lg transition-colors duration-200 ${
-                isSelected ? 'bg-gray-800/50' : 'hover:bg-gray-800/30'
+                isSelected ? 'bg-control' : 'hover:bg-control'
               }`}>
                 <button
                   onClick={() => onCategorySelect(category)}
-                  className={`flex-1 flex items-center gap-3 text-left min-w-0 ${isSelected ? 'text-white' : 'text-gray-300 hover:text-white'}`}
+                  className={`flex-1 flex items-center gap-3 text-left min-w-0 ${isSelected ? 'text-fg' : 'text-fg hover:text-fg'}`}
                 >
                   {isSelected ? (
                     <FolderOpen className="h-4 w-4 flex-shrink-0" />
@@ -113,9 +113,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                     {category === 'All' ? 'All sounds' : category || 'Uncategorized'}
                   </span>
                 </button>
-                <span className={`text-xs px-2 py-1 rounded-full mr-2 ${
-                  isSelected ? 'bg-gray-700 text-white' : 'bg-gray-800 text-gray-400'
-                }`}>
+                <span className="text-xs text-dim px-2">
                   {count}
                 </span>
                 {category !== 'All' && category !== 'Uncategorized' && onDeleteCategory && (
@@ -124,7 +122,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                       e.stopPropagation();
                       setConfirmDeleteFor(category);
                     }}
-                    className="p-1 rounded hover:bg-red-900/30 text-red-400 hover:text-red-300"
+                    className="px-1 text-dim hover:text-danger-text"
                     title="Delete category"
                   >
                     ×
@@ -134,7 +132,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
             );
           })}
           {others.length > 0 && (
-            <div className="my-3 border-t border-gray-800" />
+            <div className="my-3 border-t border-line" />
           )}
           {others.map((category) => {
             const isSelected = selectedCategory === category;
@@ -142,11 +140,11 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
 
             return (
               <div key={category} className={`flex items-center justify-between p-2 rounded-lg transition-colors duration-200 ${
-                isSelected ? 'bg-gray-800/50' : 'hover:bg-gray-800/30'
+                isSelected ? 'bg-control' : 'hover:bg-control'
               }`}>
                 <button
                   onClick={() => onCategorySelect(category)}
-                  className={`flex-1 flex items-center gap-3 text-left min-w-0 ${isSelected ? 'text-white' : 'text-gray-300 hover:text-white'}`}
+                  className={`flex-1 flex items-center gap-3 text-left min-w-0 ${isSelected ? 'text-fg' : 'text-fg hover:text-fg'}`}
                 >
                   {isSelected ? (
                     <FolderOpen className="h-4 w-4 flex-shrink-0" />
@@ -157,9 +155,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                     {category}
                   </span>
                 </button>
-                <span className={`text-xs px-2 py-1 rounded-full mr-2 ${
-                  isSelected ? 'bg-gray-700 text-white' : 'bg-gray-800 text-gray-400'
-                }`}>
+                <span className="text-xs text-dim px-2">
                   {count}
                 </span>
                 {onDeleteCategory && (
@@ -168,7 +164,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                       e.stopPropagation();
                       setConfirmDeleteFor(category);
                     }}
-                    className="p-1 rounded hover:bg-red-900/30 text-red-400 hover:text-red-300"
+                    className="px-1 text-dim hover:text-danger-text"
                     title="Delete category"
                   >
                     ×
@@ -184,8 +180,8 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
       {confirmDeleteFor && ReactDOM.createPortal(
         <div className="fixed inset-0 z-[2000] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/60" onClick={() => setConfirmDeleteFor(null)} />
-          <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-sm w-full mx-4 p-4 space-y-3">
-            <div className="text-sm text-gray-200">Delete category "{confirmDeleteFor}"?</div>
+          <div className="popup relative max-w-sm w-full mx-4 p-4 space-y-3">
+            <div className="text-sm text-fg">Delete category "{confirmDeleteFor}"?</div>
             <div className="space-y-2">
               <button
                 onClick={async () => { if (onDeleteCategory && confirmDeleteFor) { await onDeleteCategory(confirmDeleteFor); } setConfirmDeleteFor(null); }}

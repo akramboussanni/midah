@@ -14,7 +14,7 @@ export const Navigation = ({ activeTab, onTabChange }: NavigationProps) => {
   ];
 
   return (
-    <nav className="flex-shrink-0 border-b border-gray-800 bg-gray-900/20">
+    <nav className="flex-shrink-0 border-b border-line">
       <div className="px-6">
         <div className="flex space-x-4">
           {tabs.map(({ id, label, icon: Icon }) => (
@@ -23,8 +23,8 @@ export const Navigation = ({ activeTab, onTabChange }: NavigationProps) => {
               onClick={() => onTabChange(id)}
               className={`py-3 px-2 border-b-2 font-medium transition-all duration-300 ${
                 activeTab === id
-                  ? 'border-white text-white'
-                  : 'border-transparent text-gray-400 hover:text-white hover:border-gray-600'
+                  ? 'border-fg text-fg'
+                  : 'border-transparent text-dim hover:text-fg hover:border-line'
               }`}
             >
               <div className="flex items-center space-x-2">

@@ -83,25 +83,25 @@ export const VideoCard = ({
     : null;
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900/60">
-      <div className="relative aspect-video bg-gray-800">
+    <div className="flex flex-col">
+      <div className="relative aspect-video overflow-hidden rounded-lg bg-control">
         <img src={video.thumbnail} alt="" className="h-full w-full object-cover" />
         {video.duration && (
-          <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-xs text-white">
+          <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-xs text-fg">
             {formatDuration(video.duration)}
           </span>
         )}
       </div>
-      <div className="flex flex-1 flex-col p-3">
-        <h3 className="text-sm font-medium text-white line-clamp-2" title={video.title}>{video.title}</h3>
-        <p className="mt-1 truncate text-xs text-gray-400">{video.channel_title}</p>
-        {details && <p className="text-xs text-gray-400">{details}</p>}
+      <div className="flex flex-1 flex-col pt-3">
+        <h3 className="text-sm font-medium text-fg line-clamp-2" title={video.title}>{video.title}</h3>
+        <p className="mt-1 truncate text-xs text-dim">{video.channel_title}</p>
+        {details && <p className="text-xs text-dim">{details}</p>}
         <div className="mt-auto pt-3">
           {error && <p role="alert" className="error-text mb-2 break-words">{error}</p>}
           <button onClick={handleDownload} disabled={isDownloading} className="btn w-full">{label}</button>
           {isDownloading && (
-            <div className="mt-2 h-1 overflow-hidden rounded bg-gray-700">
-              <div className="h-full bg-white transition-all" style={{ width: `${downloadProgress}%` }} />
+            <div className="mt-2 h-1 overflow-hidden rounded bg-control">
+              <div className="h-full bg-fg transition-all" style={{ width: `${downloadProgress}%` }} />
             </div>
           )}
         </div>

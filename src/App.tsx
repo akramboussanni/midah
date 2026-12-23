@@ -218,14 +218,14 @@ function App() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
+      <div className="min-h-screen bg-page flex items-center justify-center">
         <div className="text-center space-y-4">
           <div className="loading-dots">
             <div></div>
             <div></div>
             <div></div>
           </div>
-          <p className="text-gray-400 text-sm">Initializing soundboard...</p>
+          <p className="text-dim text-sm">Initializing soundboard...</p>
         </div>
       </div>
     );
@@ -251,18 +251,21 @@ function App() {
 
   return (
     <DependencyProvider>
-      <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'rgba(10,13,19,0.98)' }}>
+      <div className="h-screen flex flex-col overflow-hidden bg-page">
         <Header
           virtualVolume={virtualVolume}
           outputVolume={outputVolume}
           onVirtualVolumeChange={handleVirtualVolumeChange}
           onOutputVolumeChange={handleOutputVolumeChange}
+          micStatus={micStatus}
+          micBusy={micBusy}
+          onUpdateMicEffect={enableMic}
         />
         
         
       <Navigation activeTab={activeTab} onTabChange={handleTabChange} />
 
-        <main className="flex flex-1 min-h-0 overflow-y-auto" style={{ background: 'rgba(10,13,19,0.98)' }}>
+        <main className="flex flex-1 min-h-0 overflow-y-auto">
           {activeTab === 'sounds' && (
             <div className="flex w-full">
               <CategorySidebar
@@ -295,11 +298,11 @@ function App() {
               <div className="flex-1 overflow-y-auto">
                 <div className="container mx-auto px-6 py-8">
                   <div className="space-y-8 fade-in">
-                    <div style={{ background: 'rgba(10, 13, 19, 0.98)', borderRadius: '1rem', padding: '1rem' }}>
+                    <div>
                 <div className="flex items-center justify-between mb-6">
                   <div className="flex items-center space-x-4 flex-1 max-w-md">
                     <div className="relative flex-1">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none z-10" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-dim pointer-events-none z-10" />
                       <input
                         type="text"
                         placeholder="Search sounds..."
@@ -310,7 +313,7 @@ function App() {
                       {searchQuery && (
                         <button
                           onClick={() => setSearchQuery('')}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors duration-200 z-10"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-dim hover:text-fg transition-colors duration-200 z-10"
                           title="Clear search"
                         >
                           <X className="h-4 w-4" />
@@ -322,32 +325,32 @@ function App() {
                     {micStatus && !micStatus.active && (
                       <button
                         onClick={() => setShowHelpDialog(true)}
-                        className="text-sm text-gray-400 hover:text-gray-200 mr-3"
+                        className="text-sm text-dim hover:text-fg mr-3"
                       >Nobody can hear me!</button>
                     )}
                     <ViewToggle view={currentView} onViewChange={setCurrentView} isLoading={viewLoading} />
                     <div className="relative group">
                       <button
                         onClick={handleImportAudio}
-                        className="bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg transition-colors duration-200"
+                        className="bg-control hover:bg-control-hover text-fg p-2 rounded-lg transition-colors duration-200"
                         title="Import audio"
                       >
                         <Plus className="h-5 w-5" />
                       </button>
-                      <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-gray-800 text-white text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-10 pointer-events-none">
+                      <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-control text-fg text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-10 pointer-events-none">
                         Import audio
                       </div>
                     </div>
                     <button
                       onClick={() => setIsPlayingDrawerOpen(true)}
-                      className="bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg transition-colors duration-200"
+                      className="bg-control hover:bg-control-hover text-fg p-2 rounded-lg transition-colors duration-200"
                       title="Show playing"
                     >
                       <ListMusic className="h-5 w-5" />
                     </button>
                     <button
                       onClick={handleStopAllSounds}
-                      className="bg-red-600 hover:bg-red-700 text-white p-2 rounded-lg transition-colors duration-200"
+                      className="bg-danger hover:bg-danger-hover text-fg p-2 rounded-lg transition-colors duration-200"
                       title="Stop all sounds"
                     >
                       <StopCircle className="h-5 w-5" />
@@ -413,9 +416,9 @@ function App() {
 
               {filteredSounds.length === 0 && (
                 <div className="text-center py-16">
-                  <p className="text-sm text-gray-200">{sounds.length === 0 ? 'No sounds yet' : 'No sounds match'}</p>
+                  <p className="text-sm text-fg">{sounds.length === 0 ? 'No sounds yet' : 'No sounds match'}</p>
                   {sounds.length === 0 && (
-                    <p className="mt-1 text-sm text-gray-400">Import an audio file, or add one from YouTube.</p>
+                    <p className="mt-1 text-sm text-dim">Import an audio file, or add one from YouTube.</p>
                   )}
                 </div>
               )}
@@ -427,7 +430,7 @@ function App() {
           )}
 
           {activeTab === 'youtube' && (
-            <div className="w-full max-w-7xl px-6 py-6">
+            <div className="w-full max-w-7xl self-start px-6 pt-6 pb-12">
               <div>
                 <YouTubeSearch onSoundAdded={loadSounds} />
               </div>
@@ -436,16 +439,16 @@ function App() {
 
           {showHelpDialog && (
             <div className="fixed inset-0 z-50 flex items-center justify-center">
-              <div className="absolute inset-0 bg-black/70" onClick={() => setShowHelpDialog(false)}></div>
-              <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6 space-y-4">
+              <div className="absolute inset-0 bg-black/60" onClick={() => setShowHelpDialog(false)}></div>
+              <div className="popup relative max-w-lg w-full mx-4 p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-medium">Play sounds through your mic</h3>
-                  <button onClick={() => setShowHelpDialog(false)} className="text-gray-400 hover:text-gray-200">
+                  <button onClick={() => setShowHelpDialog(false)} className="text-dim hover:text-fg">
                     <X className="h-5 w-5" />
                   </button>
                 </div>
-                <p className="text-sm text-gray-300">Sounds aren't reaching a microphone yet.</p>
-                <ol className="list-decimal list-inside text-sm text-gray-300 space-y-1">
+                <p className="text-sm text-fg">Sounds aren't reaching a microphone yet.</p>
+                <ol className="list-decimal list-inside text-sm text-fg space-y-1">
                   <li>Go to Settings → Devices.</li>
                   <li>Under Microphone, pick the mic you talk into.</li>
                   <li>Press the button below it.</li>
@@ -467,23 +470,23 @@ function App() {
           
 
           {activeTab === 'settings' && (
-            <div className="w-full px-6 py-6">
-              <div className="space-y-4 max-w-2xl">
+            <div className="w-full self-start px-6 pt-6 pb-12">
+              <div className="max-w-2xl">
               <div className="flex gap-2">
-                <button onClick={() => setSettingsTab('devices')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'devices' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>Devices</button>
-                <button onClick={() => setSettingsTab('general')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'general' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>General</button>
+                <button onClick={() => setSettingsTab('devices')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'devices' ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}>Devices</button>
+                <button onClick={() => setSettingsTab('general')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'general' ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}>General</button>
                 <button onClick={() => {
                   setSettingsTab('hotkeys');
                   reloadHotkeyBindings();
-                }} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'hotkeys' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>Hotkeys</button>
+                }} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'hotkeys' ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}>Hotkeys</button>
               </div>
               {settingsTab === 'devices' && (
                 <>
-                  <div className="panel">
+                  <div className="section">
                     <h3 className="text-base font-medium">Output</h3>
                       <div className="space-y-4 mt-4">
                         <div className="flex items-center justify-between py-2">
-                          <span className="text-sm text-gray-300">Play sounds on</span>
+                          <span className="text-sm text-fg">Play sounds on</span>
                           <Select
                             label="Play sounds on"
                             value={selectedOutputDevice}
@@ -492,7 +495,7 @@ function App() {
                           />
                         </div>
                         <div className="py-2">
-                          <label className="block text-sm text-gray-300 mb-1">Volume</label>
+                          <label className="block text-sm text-fg mb-1">Volume</label>
                           <div className="flex items-center gap-2">
                             <input
                               type="range"
@@ -503,7 +506,7 @@ function App() {
                               onChange={e => handleOutputVolumeChange(parseFloat(e.target.value))}
                               className="w-full"
                             />
-                            <span className="text-xs text-gray-400 min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
+                            <span className="text-xs text-dim min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
                           </div>
                         </div>
                       </div>
@@ -521,7 +524,7 @@ function App() {
               )}
               {settingsTab === 'general' && (
                 <>
-                  <div className="panel space-y-4">
+                  <div className="section space-y-4">
                     <h3 className="text-base font-medium">General</h3>
                     <div className="flex flex-col gap-3">
                       <label className="flex items-center space-x-2">
@@ -529,13 +532,13 @@ function App() {
                           type="checkbox"
                           checked={concurrentAudio}
                           onChange={e => handleConcurrentAudioChange(e.target.checked)}
-                        className="rounded border-gray-600 bg-gray-700 text-gray-300 focus:ring-gray-500"
+                        className="h-4 w-4"
                         />
-                        <span className="text-gray-300 text-sm">Play several sounds at once</span>
+                        <span className="text-fg text-sm">Play several sounds at once</span>
                       </label>
                     </div>
                   </div>
-                  <div className="panel space-y-4">
+                  <div className="section space-y-4">
                     <h3 className="text-base font-medium">Debug</h3>
                     <div className="flex flex-wrap gap-2">
                     <button
@@ -573,22 +576,22 @@ function App() {
                     </button>
                     </div>
                     {ytDlpUpdate.text && (
-                      <p role="status" className={ytDlpUpdate.error ? 'error-text' : 'text-sm text-gray-400'}>{ytDlpUpdate.text}</p>
+                      <p role="status" className={ytDlpUpdate.error ? 'error-text' : 'text-sm text-dim'}>{ytDlpUpdate.text}</p>
                     )}
                   </div>
                 </>
               )}
               {settingsTab === 'hotkeys' && (
                 <>
-                  <div className="panel space-y-4 mb-8">
+                  <div className="section space-y-4">
                     <h3 className="text-base font-medium">Hotkeys</h3>
                     {hotkeysError && (
-                      <div className="text-red-400 text-sm">
+                      <div className="text-danger-text text-sm">
                         Error: {hotkeysError}
                       </div>
                     )}
                     {hotkeysLoading && (
-                      <div className="text-gray-400 text-sm">
+                      <div className="text-dim text-sm">
                         Loading hotkeys...
                       </div>
                     )}
@@ -607,10 +610,10 @@ function App() {
                     </div>
                     <div className="mt-6">
                       <h4 className="text-sm font-medium mb-2">Sound hotkeys</h4>
-                      <div className="divide-y divide-gray-800">
+                      <div className="divide-y divide-line">
                         {sounds.map(sound => (
                           <div key={sound.id} className="flex items-center py-2 gap-3">
-                            <span className="flex-1 truncate text-sm text-gray-300">{sound.name}</span>
+                            <span className="flex-1 truncate text-sm text-fg">{sound.name}</span>
                             <div style={{ minWidth: 0, flexShrink: 0 }}>
                               <HotkeyInput
                                 value={typeof sound.hotkey === 'string' ? undefined : sound.hotkey}

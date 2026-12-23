@@ -66,14 +66,14 @@ export const Select = ({ label, value, options, onChange }: SelectProps) => {
         className="field flex w-full items-center justify-between gap-2 text-left"
       >
         <span className="truncate">{selected?.label ?? 'None'}</span>
-        <ChevronDown className="h-4 w-4 flex-shrink-0 text-gray-400" />
+        <ChevronDown className="h-4 w-4 flex-shrink-0 text-dim" />
       </button>
       {open && (
         <ul
           ref={list}
           role="listbox"
           aria-label={label}
-          className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-md border border-gray-700 bg-[#0f1218] py-1 shadow-lg"
+          className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-y-auto popup py-1"
         >
           {options.map((o, i) => (
             <li
@@ -82,7 +82,7 @@ export const Select = ({ label, value, options, onChange }: SelectProps) => {
               aria-selected={o.value === value}
               onMouseEnter={() => setActive(i)}
               onClick={() => pick(i)}
-              className={`flex cursor-pointer items-start justify-between gap-2 px-3 py-2 text-sm text-white ${i === active ? 'bg-gray-700' : ''}`}
+              className={`flex cursor-pointer items-start justify-between gap-2 px-3 py-2 text-sm text-fg ${i === active ? 'bg-control' : ''}`}
             >
               <span className="min-w-0 break-words">{o.label}</span>
               {o.value === value && <Check className="mt-0.5 h-4 w-4 flex-shrink-0" />}
