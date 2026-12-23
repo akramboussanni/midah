@@ -6,8 +6,39 @@ pub async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let host = cpal::default_host();
         let mut audio_devices = Vec::new();
-        
-        if let Ok(output_devices) = host.output_devices() {
+
+        #[cfg(target_os = "linux")]
+        let sinks = {
+            use crate::audio::outputs;
+            // Without PipeWire's ALSA device there's no way to play to a chosen sink.
+            let playable = host.output_devices().map_or(false, |mut d| d.any(|d| d.name().is_ok_and(|n| n == outputs::ALSA_DEVICE)));
+            outputs::sinks().filter(|_| playable)
+        };
+        #[cfg(target_os = "linux")]
+        if let Some(sinks) = &sinks {
+            use crate::audio::outputs;
+            let chosen = outputs::chosen().filter(|c| sinks.iter().any(|s| &s.name == c));
+            audio_devices.push(AudioDevice {
+                name: outputs::SYSTEM_DEFAULT.to_string(),
+                label: "System default".to_string(),
+                is_default: chosen.is_none(),
+                device_type: "output".to_string(),
+            });
+            for s in sinks {
+                audio_devices.push(AudioDevice {
+                    is_default: chosen.as_deref() == Some(s.name.as_str()),
+                    name: s.name.clone(),
+                    label: s.label.clone(),
+                    device_type: "output".to_string(),
+                });
+            }
+        }
+        #[cfg(target_os = "linux")]
+        let have_outputs = sinks.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let have_outputs = false;
+
+        if let (false, Ok(output_devices)) = (have_outputs, host.output_devices()) {
             let default_output_device = host.default_output_device();
             for device in output_devices {
                 let name = device.name().unwrap_or_default();
@@ -19,6 +50,7 @@ pub async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
                 let device_type = "output".to_string();
                 
                 audio_devices.push(AudioDevice { 
+                    label: name.clone(),
                     name, 
                     is_default, 
                     device_type
@@ -34,7 +66,7 @@ pub async fn get_audio_devices() -> Result<Vec<AudioDevice>, String> {
                     .as_ref()
                     .map(|d| d.name().unwrap_or_default() == name)
                     .unwrap_or(false);
-                audio_devices.push(AudioDevice { name, is_default, device_type: "input".to_string() });
+                audio_devices.push(AudioDevice { label: name.clone(), name, is_default, device_type: "input".to_string() });
             }
         }
         Ok(audio_devices)

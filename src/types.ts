@@ -27,6 +27,7 @@ export interface Sound {
 
 export interface AudioDevice {
   name: string;
+  label: string;
   is_default: boolean;
   device_type: string;
 }

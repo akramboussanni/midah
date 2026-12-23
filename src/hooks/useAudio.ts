@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { AudioDevice, MicStatus } from '../types';
 
-export const useAudio = (showAllOutputDevices: boolean = false) => {
+export const useAudio = () => {
   const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
   const [selectedOutputDevice, setSelectedOutputDevice] = useState<string>('');
   const [selectedInputDevice, setSelectedInputDevice] = useState<string>('');
@@ -247,7 +247,7 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
     loadAudioDevices();
     loadVolume();
     loadMicStatus();
-  }, [showAllOutputDevices]);
+  }, []);
 
 
   const debugPlaybackPosition = async (soundId: string) => {
@@ -261,9 +261,7 @@ export const useAudio = (showAllOutputDevices: boolean = false) => {
 
 
   const getOutputDevices = () => {
-    return showAllOutputDevices 
-      ? audioDevices 
-      : audioDevices.filter(d => d.device_type === 'output');
+    return audioDevices.filter(d => d.device_type === 'output');
   };
 
 

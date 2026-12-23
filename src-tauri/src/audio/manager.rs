@@ -44,6 +44,28 @@ impl AudioManager {
     }
 
     pub fn set_output_device(&self, device_name: &str) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            use crate::audio::outputs;
+            let is_sink = outputs::sinks().is_some_and(|sinks| sinks.iter().any(|s| s.name == device_name));
+            // Choose first: cpal opens the device while listing it, and plays to where it opened.
+            let before = outputs::chosen();
+            outputs::choose(is_sink.then_some(device_name));
+            if device_name == outputs::SYSTEM_DEFAULT {
+                // No device: playback opens the current default each time.
+                *self.output_device.lock().unwrap() = None;
+            } else if let Err(e) = self.open_output(if is_sink { outputs::ALSA_DEVICE } else { device_name }) {
+                outputs::choose(before.as_deref());
+                return Err(e);
+            }
+            info!("Sounds go to {}", device_name);
+            return Ok(());
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.open_output(device_name)
+    }
+
+    fn open_output(&self, device_name: &str) -> Result<()> {
         let device = self
             .host
             .output_devices()?

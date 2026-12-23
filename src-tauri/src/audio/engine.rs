@@ -21,6 +21,8 @@ fn combine_volume(volume1: f32, volume2: f32) -> f32 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioDevice {
     pub name: String,
+    /// What to show for it.
+    pub label: String,
     pub is_default: bool,
     pub device_type: String,
 }
