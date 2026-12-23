@@ -8,6 +8,8 @@ export interface Modifiers {
 export interface Hotkey {
   key: string;
   modifiers: Modifiers;
+  /** The desktop owns this hotkey and its key is changed there; `key` is its own name for it. */
+  system?: boolean;
 }
 
 export interface Sound {

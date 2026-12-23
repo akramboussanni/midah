@@ -82,6 +82,7 @@ function App() {
       console.error('Failed to update display name:', error);
     }
   };
+  const { status: hotkeyStatus, shown: shownHotkey, note: hotkeyNote } = useHotkeyStatus();
   const sounds = rawSounds.map(normalizeSoundHotkey);
 
   const {
@@ -90,7 +91,6 @@ function App() {
     getGlobalStopHotkey,
     reloadBindings: reloadHotkeyBindings,
   } = useHotkeys();
-  const { status: hotkeyStatus, problem: hotkeyProblem } = useHotkeyStatus();
 
   const filteredSounds = sounds.filter(sound => {
     const searchText = searchQuery.toLowerCase();
@@ -214,7 +214,7 @@ function App() {
   function normalizeSoundHotkey(sound: any): any {
     return {
       ...sound,
-      hotkey: typeof sound.hotkey === 'string' ? undefined : sound.hotkey
+      hotkey: shownHotkey(`sound_${sound.id}`, typeof sound.hotkey === 'string' ? undefined : sound.hotkey ?? undefined)
     };
   }
 
@@ -234,7 +234,7 @@ function App() {
   }
 
   const globalStopHotkeyRaw = getGlobalStopHotkey();
-  const globalStopHotkey = globalStopHotkeyRaw ? parseHotkeyString(globalStopHotkeyRaw) : undefined;
+  const globalStopHotkey = shownHotkey('global_stop', globalStopHotkeyRaw ? parseHotkeyString(globalStopHotkeyRaw) : undefined);
 
   function parseHotkeyString(hotkey: string): Hotkey {
     const parts = hotkey.split('+');
@@ -524,10 +524,7 @@ function App() {
                           ) : hotkeyStatus.waiting ? (
                             <p role="status">Approve the new hotkeys in the window your desktop opened.</p>
                           ) : (
-                            <p className="text-dim">Hotkeys work in every app and game. Your desktop asks you to approve each new one.</p>
-                          )}
-                          {hotkeyStatus.canConfigure && Object.keys(hotkeyStatus.triggers).length > 0 && (
-                            <button onClick={() => invoke('open_hotkey_settings').catch(console.error)} className="btn flex-shrink-0">System shortcuts</button>
+                            <p className="text-dim">Hotkeys work in every app and game. Approve each one once. To change its key later, {hotkeyStatus.canConfigure ? 'click it' : "use your desktop's shortcut settings"}.</p>
                           )}
                         </div>
                       )}
@@ -538,7 +535,7 @@ function App() {
                         </div>
                       )}
                       <Group title="Playback">
-                        <Row label="Stop all sounds" hint={hotkeyProblem('global_stop', globalStopHotkey)}>
+                        <Row label="Stop all sounds" hint={hotkeyNote(globalStopHotkey)}>
                           <div className="w-80">
                             <HotkeyInput
                               value={globalStopHotkey}
@@ -569,7 +566,7 @@ function App() {
                       <Group title="Sounds">
                         {sounds.length === 0 && <Row label={hotkeysLoading ? 'Loading…' : 'No sounds yet'} />}
                         {sounds.map(sound => (
-                          <Row key={sound.id} label={sound.display_name || sound.name} hint={hotkeyProblem(`sound_${sound.id}`, sound.hotkey)}>
+                          <Row key={sound.id} label={sound.display_name || sound.name} hint={hotkeyNote(sound.hotkey)}>
                             <div className="w-80">
                               <HotkeyInput
                                 value={typeof sound.hotkey === 'string' ? undefined : sound.hotkey}

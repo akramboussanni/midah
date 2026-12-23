@@ -3,9 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Hotkey, HotkeyStatus } from '../types';
 
-const plain = (s: string) =>
-  s.toLowerCase().replace(/control/g, 'ctrl').replace(/\s/g, '').split('+').sort().join('+');
-
 export const useHotkeyStatus = () => {
   const [status, setStatus] = useState<HotkeyStatus | null>(null);
 
@@ -17,23 +14,20 @@ export const useHotkeyStatus = () => {
     };
   }, []);
 
-  /** What to say under a hotkey when it isn't simply working as shown. */
-  const problem = (bindingId: string, hotkey?: Hotkey): string | null => {
-    if (!hotkey || status?.backend !== 'portal' || status.waiting) return null;
-    const trigger = status.triggers[bindingId];
-    if (trigger === undefined) return "Your desktop can't use this key, so pick another";
-    if (!trigger) return 'Not active: it was declined, or another app uses this key';
-    const m = hotkey.modifiers;
-    // KDE calls Shift+1 just "!".
-    const symbol = /^[^a-z0-9]$/i.test(hotkey.key) && !/shift/i.test(trigger);
-    const shown = [m.ctrl && 'ctrl', m.alt && 'alt', m.shift && !symbol && 'shift', m.meta && 'meta', hotkey.key.replace(/^Num(\d)$/i, 'num+$1')];
-    // Only a changed key matters; names of special keys differ between desktops.
-    const last = trigger.split('+').pop() ?? '';
-    if (last.length === 1 && plain(shown.filter(Boolean).join('+')) !== plain(trigger)) {
-      return `Changed to ${trigger} in your system settings`;
-    }
+  /** The hotkey as it really is: once the desktop knows it, the desktop decides the key. */
+  const shown = (bindingId: string, hotkey?: Hotkey): Hotkey | undefined => {
+    const trigger = status?.backend === 'portal' && !status.waiting ? status.triggers[bindingId] : undefined;
+    if (!hotkey || trigger === undefined) return hotkey;
+    return { key: trigger, modifiers: { ctrl: false, alt: false, shift: false, meta: false }, system: true };
+  };
+
+  /** What to say under a hotkey, if anything. `hotkey` is what `shown` returned. */
+  const note = (hotkey?: Hotkey): string | null => {
+    if (!hotkey?.system) return null;
+    if (!hotkey.key) return status?.canConfigure ? 'Not active. Click to pick a key in your system settings' : "Not active. Pick a key in your desktop's shortcut settings";
+    if (!hotkey.key.includes('+') && !/^F\d+$/.test(hotkey.key)) return "This key won't do anything else while Midah is open";
     return null;
   };
 
-  return { status, problem };
+  return { status, shown, note };
 };

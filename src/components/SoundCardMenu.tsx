@@ -33,7 +33,7 @@ function hotkeyToString(hotkey?: Hotkey): string {
   if (hotkey.modifiers.alt) mods.push('Alt');
   if (hotkey.modifiers.shift) mods.push('Shift');
   if (hotkey.modifiers.meta) mods.push('Meta');
-  if (hotkey.key) mods.push(hotkey.key.toUpperCase());
+  if (hotkey.key) mods.push(hotkey.key);
   return mods.join('+');
 }
 
@@ -185,7 +185,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
           }}
           className="w-full px-4 py-2 text-left text-sm text-fg hover:bg-control flex items-center space-x-2"
         >
-          <span>Set hotkey</span>
+          <span>{sound.hotkey?.system ? 'Change hotkey' : 'Set hotkey'}</span>
           {sound.hotkey && (
             <span className="ml-auto text-xs text-dim">{hotkeyToString(sound.hotkey)}</span>
           )}
@@ -385,7 +385,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
 
       {showHotkeyInput && (
         <div className="px-4 py-2">
-          <HotkeyInput value={hotkey} onChange={handleHotkeyChange} />
+          <HotkeyInput value={sound.hotkey?.system ? sound.hotkey : hotkey} onChange={handleHotkeyChange} />
         </div>
       )}
 

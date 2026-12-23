@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { Hotkey, Modifiers } from '../types';
 
 function getModifiers(e: KeyboardEvent): Modifiers {
@@ -53,6 +54,19 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({ value, onChange }) => 
     setHotkey(newHotkey);
     onChange(newHotkey);
   };
+
+  if (value?.system) {
+    return (
+      <button
+        type="button"
+        title="Change it in your system settings"
+        onClick={() => invoke('open_hotkey_settings').catch(console.error)}
+        className="field w-full truncate text-left"
+      >
+        {value.key || <span className="text-dim">No key</span>}
+      </button>
+    );
+  }
 
   return (
     <input

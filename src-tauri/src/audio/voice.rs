@@ -25,6 +25,8 @@ use crate::audio::mic::mic_mixer;
 
 const SETTING: &str = "voice_isolation";
 const ORT_VERSION: &str = "1.22.0";
+/// Seconds of near-silence while learning a voice before saying so.
+const CANT_HEAR: f32 = 8.0;
 /// 40 ms at 48 kHz: the model keeps up comfortably at this block size.
 const BLOCK: usize = 1920;
 
@@ -528,7 +530,13 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
                     });
                 } else if let Some(sample) = iso.take_new_sample() {
                     save_sample(&sample);
-                    update(|s| s.state = "on".into());
+                    update(|s| {
+                        s.state = "on".into();
+                        s.message = None;
+                    });
+                } else if !iso.locked() {
+                    let quiet = iso.silence() > CANT_HEAR;
+                    update(|s| s.message = quiet.then(|| "Midah can't hear you".into()));
                 }
             }
             // Not ready yet: the mic passes through as it is.

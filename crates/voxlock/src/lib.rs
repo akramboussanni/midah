@@ -241,12 +241,17 @@ impl Stream {
 
 /// Passes audio through until it has heard `sec` seconds of speech, then isolates that voice.
 /// A port of voxlock's LiveStream: speech is 10 ms frames 10 dB over the quietest frame of the
-/// last 2 s; at the switch the stream first runs over the last 30 s (output dropped) and fades in.
+/// last 2 s, loud enough and long enough to be someone talking; at the switch the stream first runs over the last 30 s (output dropped) and fades in.
 pub struct LiveStream {
     need: usize,
     margin: f64,
     stream: Option<Stream>,
     voiced: Vec<f32>,
+    /// Speech frames in a row that don't count yet (see MIN_RUN).
+    run: Vec<f32>,
+    run_len: usize,
+    /// 10 ms frames since anything was loud enough to be speech.
+    silent: usize,
     energy: VecDeque<f64>,
     rest: Vec<f32>,
     recent: VecDeque<f32>,
@@ -260,6 +265,21 @@ pub struct LiveStream {
 const WARM: usize = 30 * SR;
 const FADE: usize = 160;
 const FLOOR: usize = 200;
+/// Quieter than this (dBFS, 10 ms frame) isn't someone talking into the mic. Being louder than the
+/// background isn't enough: in a silent room, hiss alone would be learned as the voice.
+const MIN_SPEECH: f64 = -50.0;
+/// Speech holds for a while; clicks and taps don't. Frames in a row before they count.
+const MIN_RUN: usize = 8;
+
+fn level(frame: &[f32]) -> f64 {
+    10.0 * ((frame.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / frame.len().max(1) as f64) + 1e-10).log10()
+}
+
+/// Whether a saved sample holds a voice, and not the near-silence older versions could save.
+fn has_speech(sample: &[f32]) -> bool {
+    let n = sample.len() / 160;
+    n > 0 && sample.chunks_exact(160).filter(|f| level(f) > MIN_SPEECH).count() * 2 >= n
+}
 
 impl LiveStream {
     pub fn new(sec: f64) -> Self {
@@ -268,6 +288,9 @@ impl LiveStream {
             margin: 10.0,
             stream: None,
             voiced: Vec::new(),
+            run: Vec::new(),
+            run_len: 0,
+            silent: 0,
             energy: VecDeque::with_capacity(FLOOR),
             rest: Vec::new(),
             recent: VecDeque::new(),
@@ -314,6 +337,40 @@ impl LiveStream {
         }
     }
 
+    /// Seconds of audio since anything was loud enough to be speech.
+    pub fn silence(&self) -> f32 {
+        self.silent as f32 / 100.0
+    }
+
+    /// Collects the speech in `chunk` for the voice sample.
+    fn listen(&mut self, chunk: &[f32]) {
+        let mut x = std::mem::take(&mut self.rest);
+        x.extend_from_slice(chunk);
+        let n = x.len() / 160;
+        for f in x[..n * 160].chunks_exact(160) {
+            let e = level(f);
+            self.silent = if e > MIN_SPEECH { 0 } else { self.silent + 1 };
+            if e > -90.0 {
+                if self.energy.len() == FLOOR {
+                    self.energy.pop_front();
+                }
+                self.energy.push_back(e);
+            }
+            let floor = self.energy.iter().copied().fold(f64::MAX, f64::min);
+            if e > MIN_SPEECH && self.energy.len() >= 20 && e >= floor + self.margin {
+                self.run_len += 1;
+                self.run.extend_from_slice(f);
+                if self.run_len >= MIN_RUN {
+                    self.voiced.append(&mut self.run);
+                }
+            } else {
+                self.run_len = 0;
+                self.run.clear();
+            }
+        }
+        self.rest = x[n * 160..].to_vec();
+    }
+
     pub fn push(&mut self, model: &mut Model, chunk: &[f32], out: &mut Vec<f32>) -> Result<()> {
         if let Some(stream) = self.stream.as_mut() {
             if self.faded < FADE {
@@ -328,22 +385,7 @@ impl LiveStream {
         while self.recent.len() > WARM {
             self.recent.pop_front();
         }
-        let mut x = std::mem::take(&mut self.rest);
-        x.extend_from_slice(chunk);
-        let n = x.len() / 160;
-        for f in x[..n * 160].chunks_exact(160) {
-            let e = 10.0 * ((f.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / 160.0) + 1e-10).log10();
-            if e > -90.0 {
-                if self.energy.len() == FLOOR {
-                    self.energy.pop_front();
-                }
-                self.energy.push_back(e);
-            }
-            if self.energy.len() >= 20 && e >= self.energy.iter().copied().fold(f64::MAX, f64::min) + self.margin {
-                self.voiced.extend_from_slice(f);
-            }
-        }
-        self.rest = x[n * 160..].to_vec();
+        self.listen(chunk);
         out.extend_from_slice(chunk);
         if self.voiced.len() / 160 >= self.need {
             let sample: Vec<f32> = self.voiced[..self.need * 160].to_vec();
@@ -378,7 +420,7 @@ impl Isolator {
     pub fn new(model: Model, sample: Option<&[f32]>) -> Result<Self> {
         let mut model = model;
         let live = match sample {
-            Some(s) if s.len() >= SAMPLE => LiveStream::with_sample(&mut model, s)?,
+            Some(s) if s.len() >= SAMPLE && has_speech(s) => LiveStream::with_sample(&mut model, s)?,
             _ => LiveStream::new(3.0),
         };
         Ok(Self { model, live, down: Down3::new(), up: Up3::new(), buf16: Vec::new(), out16: Vec::new() })
@@ -391,6 +433,11 @@ impl Isolator {
     /// The voice sample (16 kHz) it just locked onto, once.
     pub fn take_new_sample(&mut self) -> Option<Vec<f32>> {
         self.live.take_new_sample()
+    }
+
+    /// Seconds since it last heard anything like speech; only counted while learning a voice.
+    pub fn silence(&self) -> f32 {
+        self.live.silence()
     }
 
     /// Forget the voice and learn it again from the next 3 s of speech.
@@ -409,5 +456,64 @@ impl Isolator {
         r?;
         self.up.process(&self.out16, out);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Noise at `db` dBFS.
+    fn noise(secs: f64, db: f32, seed: &mut u32) -> Vec<f32> {
+        let gain = 10f32.powf(db / 20.0) * 3f32.sqrt();
+        (0..(secs * SR as f64) as usize)
+            .map(|_| {
+                *seed ^= *seed << 13;
+                *seed ^= *seed >> 17;
+                *seed ^= *seed << 5;
+                (*seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * gain
+            })
+            .collect()
+    }
+
+    fn heard(live: &LiveStream) -> f64 {
+        live.voiced.len() as f64 / SR as f64
+    }
+
+    #[test]
+    fn hiss_is_not_learned_as_a_voice() {
+        let mut seed = 7;
+        let mut live = LiveStream::new(3.0);
+        for _ in 0..20 {
+            live.listen(&noise(0.3, -80.0, &mut seed));
+            live.listen(&noise(0.3, -60.0, &mut seed)); // well over the floor, but still hiss
+        }
+        assert_eq!(heard(&live), 0.0);
+        assert!(live.silence() > 11.0);
+    }
+
+    #[test]
+    fn clicks_are_not_learned_but_talking_is() {
+        let mut seed = 7;
+        let mut live = LiveStream::new(3.0);
+        for _ in 0..20 {
+            live.listen(&noise(0.2, -75.0, &mut seed));
+            live.listen(&noise(0.03, -20.0, &mut seed));
+        }
+        assert_eq!(heard(&live), 0.0);
+        for _ in 0..5 {
+            live.listen(&noise(0.2, -75.0, &mut seed));
+            live.listen(&noise(0.5, -30.0, &mut seed));
+        }
+        assert!((heard(&live) - 2.5).abs() < 0.15, "{}", heard(&live));
+        assert!(live.silence() < 0.1);
+    }
+
+    #[test]
+    fn near_silent_samples_are_thrown_out() {
+        let mut seed = 7;
+        assert!(!has_speech(&noise(3.0, -61.0, &mut seed)));
+        assert!(has_speech(&noise(3.0, -30.0, &mut seed)));
+        assert!(!has_speech(&[]));
     }
 }

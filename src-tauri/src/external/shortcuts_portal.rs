@@ -1,9 +1,9 @@
 //! Global hotkeys on Wayland, where an app can't watch the keyboard itself: the desktop owns the
 //! keys and tells Midah when one is pressed (the GlobalShortcuts portal).
 //!
-//! The desktop asks the user to approve every new shortcut and then remembers its key by the
-//! shortcut's id, ignoring a different key asked for later. So the id contains the key: picking
-//! another key in Midah makes a new shortcut, and the old one is forgotten.
+//! The desktop asks the user to approve each shortcut once and remembers it, with its key, by the
+//! shortcut's id, so every sound keeps one id for good. The key picked in Midah is only the first
+//! suggestion; after that it's changed in the desktop's settings, which tell us the new one.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,14 +39,15 @@ fn on_kde() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").map_or(false, |d| d.split(':').any(|d| d == "KDE"))
 }
 
-/// KDE keeps (and may keep blocking) keys Midah no longer asks for; take ours out.
-async fn forget_old_keys(bus: &zbus::Connection, bound: &[Wanted]) -> zbus::Result<()> {
+/// KDE keeps (and may keep blocking) shortcuts Midah no longer asks for. Take ours out, so a
+/// hotkey that was cleared and set again is asked for afresh.
+async fn forget_removed(bus: &zbus::Connection, want: &[Wanted]) -> zbus::Result<()> {
     const SERVICE: Option<&str> = Some("org.kde.kglobalaccel");
     let reply = bus.call_method(SERVICE, "/kglobalaccel", Some("org.kde.KGlobalAccel"), "getComponent", &(APP_ID,)).await?;
     let path: zbus::zvariant::OwnedObjectPath = reply.body().deserialize()?;
     let reply = bus.call_method(SERVICE, &path, Some("org.kde.kglobalaccel.Component"), "shortcutNames", &()).await?;
     let names: Vec<String> = reply.body().deserialize()?;
-    for name in names.iter().filter(|n| !bound.iter().any(|w| &w.id == *n)) {
+    for name in names.iter().filter(|n| !want.iter().any(|w| &w.id == *n)) {
         bus.call_method(SERVICE, "/kglobalaccel", Some("org.kde.KGlobalAccel"), "unregister", &(APP_ID, name)).await?;
     }
     Ok(())
@@ -99,9 +100,9 @@ pub fn trigger(key: &str, m: &Modifiers, kde: bool) -> Option<String> {
 #[derive(Clone, PartialEq)]
 struct Wanted {
     id: String,
-    binding: String,
     description: String,
-    trigger: String,
+    /// The key to suggest; none if portals have no name for it, so the user picks one there.
+    trigger: Option<String>,
     action: ActionKey,
 }
 
@@ -126,7 +127,7 @@ fn wanted(bindings: Vec<HotkeyBinding>) -> Vec<Wanted> {
     let mut list: Vec<Wanted> = bindings
         .into_iter()
         .filter_map(|b| {
-            let trigger = trigger(&b.key, &b.modifiers, kde)?;
+            let trigger = trigger(&b.key, &b.modifiers, kde);
             let (description, action) = match b.action {
                 HotkeyAction::PlaySound { sound_id } => {
                     let sound = crate::database::get_sound_by_id(&sound_id).ok().flatten()?;
@@ -135,7 +136,7 @@ fn wanted(bindings: Vec<HotkeyBinding>) -> Vec<Wanted> {
                 }
                 HotkeyAction::StopAllSounds => ("Stop all sounds".to_string(), ActionKey::Stop),
             };
-            Some(Wanted { id: format!("{}@{}", b.id, trigger), binding: b.id, description, trigger, action })
+            Some(Wanted { id: b.id, description, trigger, action })
         })
         .collect();
     list.sort_by(|a, b| a.id.cmp(&b.id));
@@ -210,7 +211,7 @@ fn triggers(wanted: &[Wanted], got: &[Shortcut]) -> HashMap<String, String> {
         .iter()
         .map(|w| {
             let t = got.iter().find(|s| s.id() == w.id).map(|s| s.trigger_description()).unwrap_or_default();
-            (w.binding.clone(), t.to_string())
+            (w.id.clone(), t.to_string())
         })
         .collect()
 }
@@ -225,6 +226,11 @@ async fn window(app: &AppHandle) -> Option<WindowIdentifier> {
     }
     let (surface, display) = (window.window_handle().ok()?.as_raw(), window.display_handle().ok()?.as_raw());
     WindowIdentifier::from_raw_handle(&surface, Some(&display)).await
+}
+
+/// Whether the desktop would see the same list; a different key alone changes nothing for it.
+fn same_shortcuts(a: &[Wanted], b: &[Wanted]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.id == b.id && a.description == b.description)
 }
 
 async fn bind(
@@ -260,31 +266,28 @@ async fn run(app: &AppHandle, manager: &HotkeyManager, mut rx: UnboundedReceiver
     let mut bound: Vec<Wanted> = Vec::new();
     loop {
         let want = wanted(manager.get_bindings());
-        if want != bound {
+        if !same_shortcuts(&want, &bound) {
+            // A session takes one list, so each change needs a new one. The old one goes first:
+            // ending a session also switches off its shortcuts.
+            if let Some(old) = session.take() {
+                let _ = old.close().await;
+            }
+            if on_kde() {
+                if let Err(e) = forget_removed(portal.connection(), &want).await {
+                    tracing::debug!("Couldn't clean up removed hotkeys: {e}");
+                }
+            }
             bound = want;
             let list: Vec<NewShortcut> = bound
                 .iter()
-                .map(|w| NewShortcut::new(&w.id, &w.description).preferred_trigger(Some(w.trigger.as_str())))
+                .map(|w| NewShortcut::new(&w.id, &w.description).preferred_trigger(w.trigger.as_deref()))
                 .collect();
             publish(app, manager, |s| s.waiting = true);
             let parent = window(app).await;
-            // Reuse the session: KDE only forgets old keys that were set in the same one. Desktops
-            // that take one list per session get a new one, closing the old first because that
-            // switches its shortcuts off. Either way this returns once the user has answered the
-            // desktop's dialog, if it needs to ask.
-            let mut answer = None;
-            if let Some(s) = &session {
-                answer = Some(bind(&portal, s, &list, parent.as_ref()).await);
-            }
-            if !matches!(answer, Some(Ok(_) | Err(ashpd::Error::Response(_)))) {
-                if let Some(old) = session.take() {
-                    let _ = old.close().await;
-                }
-                let new = portal.create_session().await?;
-                answer = Some(bind(&portal, &new, &list, parent.as_ref()).await);
-                session = Some(new);
-            }
-            let answer = answer.expect("bound above");
+            let new = portal.create_session().await?;
+            // Returns once the user has answered the desktop's dialog, if it needs to ask.
+            let answer = bind(&portal, &new, &list, parent.as_ref()).await;
+            session = Some(new);
             let (got, error) = match answer {
                 Ok(got) => (got, None),
                 Err(ashpd::Error::Response(_)) => (Vec::new(), None),
@@ -293,11 +296,6 @@ async fn run(app: &AppHandle, manager: &HotkeyManager, mut rx: UnboundedReceiver
                     (Vec::new(), Some(e.to_string()))
                 }
             };
-            if on_kde() {
-                if let Err(e) = forget_old_keys(portal.connection(), &bound).await {
-                    tracing::debug!("Couldn't clean up old hotkeys: {e}");
-                }
-            }
             let map = triggers(&bound, &got);
             info!("Hotkeys set with the desktop: {} of {} active", map.values().filter(|t| !t.is_empty()).count(), bound.len());
             publish(app, manager, |s| {
@@ -322,7 +320,7 @@ async fn run(app: &AppHandle, manager: &HotkeyManager, mut rx: UnboundedReceiver
             },
             Some(a) = activated.next() => {
                 if let Some(w) = bound.iter().find(|w| w.id == a.shortcut_id()) {
-                    info!("Hotkey pressed: {} ({})", w.trigger, w.description);
+                    info!("Hotkey pressed: {}", w.description);
                     manager.trigger((&w.action).into()).await;
                 }
             }

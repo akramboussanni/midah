@@ -35,7 +35,7 @@ function hotkeyToString(hotkey?: Hotkey): string {
   if (hotkey.modifiers.alt) mods.push('Alt');
   if (hotkey.modifiers.shift) mods.push('Shift');
   if (hotkey.modifiers.meta) mods.push('Meta');
-  if (hotkey.key) mods.push(hotkey.key.toUpperCase());
+  if (hotkey.key) mods.push(hotkey.key);
   return mods.join('+');
 }
 

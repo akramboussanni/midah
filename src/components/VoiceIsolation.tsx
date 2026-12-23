@@ -28,7 +28,7 @@ const badge = (s: VoiceStatus): string | null => {
     case 'loading':
       return 'Starting…';
     case 'learning':
-      return 'Say something…';
+      return s.message ? "Can't hear you" : 'Say something…';
     case 'unsupported':
       return 'Needs an update';
     case 'error':
@@ -52,6 +52,12 @@ const now = (s: VoiceStatus): { title: string; text: string } => {
     case 'loading':
       return { title: 'Starting', text: "Your mic works as usual, but isn't filtered yet." };
     case 'learning':
+      if (s.message) {
+        return {
+          title: "Midah can't hear you",
+          text: "Talk at your normal volume. If you already are, check that your mic isn't muted, that it's turned up, and that the right one is picked in Settings. Your mic isn't filtered yet.",
+        };
+      }
       return {
         title: 'Say something for about 3 seconds',
         text: "It keeps the first voice it hears, so make sure nobody else is talking. Your mic isn't filtered until then.",
