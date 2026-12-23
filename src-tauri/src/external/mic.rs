@@ -23,8 +23,30 @@ pub struct MicStatus {
     pub mode: Option<String>,
 }
 
+/// Set once Midah has tried to get into the mic at launch.
+static LAUNCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct LaunchDone;
+
+impl Drop for LaunchDone {
+    fn drop(&mut self) {
+        LAUNCHED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The window opens while the mic is still being set up; without waiting it would report that
+/// nobody can hear the sounds.
+async fn wait_for_launch() {
+    let start = std::time::Instant::now();
+    while !LAUNCHED.load(std::sync::atomic::Ordering::Relaxed) && start.elapsed().as_secs() < 10 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 /// Starts whatever the platform needs so sounds reach the mic. Called once at launch.
 pub fn start_on_launch(app: tauri::AppHandle) {
+    // Dropped on every way out, so the UI never waits for a start that isn't coming.
+    let _done = LaunchDone;
     #[cfg(target_os = "windows")]
     {
         crate::audio::mic::mic_mixer().set_sink(Some(Box::new(crate::audio::mic::windows_sink::SectionSink::new())));
@@ -52,6 +74,7 @@ pub fn shutdown() {
 
 #[tauri::command]
 pub async fn get_mic_status() -> Result<MicStatus, String> {
+    wait_for_launch().await;
     tauri::async_runtime::spawn_blocking(status).await.map_err(|e| e.to_string())?
 }
 
