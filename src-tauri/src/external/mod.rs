@@ -5,4 +5,6 @@ pub mod mic;
 pub mod mic_windows;
 #[cfg(target_os = "linux")]
 pub mod pipewire;
+#[cfg(target_os = "linux")]
+pub mod shortcuts_portal;
 pub mod shell;

@@ -10,6 +10,14 @@ function getModifiers(e: KeyboardEvent): Modifiers {
   };
 }
 
+function keyName(e: KeyboardEvent): string {
+  const digit = /^Numpad(\d)$/.exec(e.code);
+  // The numpad is its own set of keys.
+  if (digit) return `Num${digit[1]}`;
+  if (e.key === ' ') return 'Space';
+  return e.key.length === 1 ? e.key.toUpperCase() : e.key;
+}
+
 function hotkeyToString(hotkey?: Hotkey): string {
   if (!hotkey) return '';
   const mods = [];
@@ -17,7 +25,7 @@ function hotkeyToString(hotkey?: Hotkey): string {
   if (hotkey.modifiers.alt) mods.push('Alt');
   if (hotkey.modifiers.shift) mods.push('Shift');
   if (hotkey.modifiers.meta) mods.push('Meta');
-  if (hotkey.key) mods.push(hotkey.key.toUpperCase());
+  if (hotkey.key) mods.push(hotkey.key);
   return mods.join('+');
 }
 
@@ -36,10 +44,10 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({ value, onChange }) => 
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    if (e.key === 'Tab' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
+    if (e.key === 'Tab' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'AltGraph' || e.key === 'Meta' || e.key === 'Dead') {
       return;
     }
-    const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+    const key = keyName(e.nativeEvent);
     const modifiers = getModifiers(e.nativeEvent);
     const newHotkey: Hotkey = { key, modifiers };
     setHotkey(newHotkey);

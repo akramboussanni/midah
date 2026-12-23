@@ -18,7 +18,7 @@ Looking for help? Open an issue on the GitHub or join the [discord server!](http
 - **Crossplatform**: Works natively on both Windows and [Linux](#linux)
 - **Hyperoptimized**: Uses ~13mb of RAM, barely any CPU, and 8mb of storage.
 - **Autoupdater**: You don't have to update everything yourself! Midah will look for new updates and prompt you to install them.
-- **Hotkey System**: Play or stop sounds without even opening the app.
+- **Hotkey System**: Play or stop sounds without even opening the app. On Wayland they go through your desktop, which asks you to approve each new one.
 - **Sound Categorization**: Order your sounds with categories so your app doesn't stay messy.
 - **Playback volume**: Set an output device to hear your own audios. Control output, playback and individual audio volume.
 - **Local-only**: Play audio locally only and don't output it to your mic

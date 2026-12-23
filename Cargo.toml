@@ -46,6 +46,10 @@ micfeed = { path = "crates/micfeed" }
 voxlock = { path = "crates/voxlock" }
 sha2 = "0.10"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["tokio", "wayland", "raw_handle"] }
+raw-window-handle = "0.6"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
   "Win32_Foundation",

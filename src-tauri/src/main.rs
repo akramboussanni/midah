@@ -65,7 +65,7 @@ fn main() {
             let app_for_mic = app.handle().clone();
             std::thread::spawn(move || external::mic::start_on_launch(app_for_mic));
 
-            let mut event_receiver = init_hotkeys();
+            let mut event_receiver = init_hotkeys(app.handle());
 
             let app_handle = app.handle().clone();
 
@@ -136,6 +136,8 @@ fn main() {
             hotkeys::unregister_hotkey,
             hotkeys::update_hotkey,
             hotkeys::get_hotkey_bindings,
+            hotkeys::get_hotkey_status,
+            hotkeys::open_hotkey_settings,
             hotkeys::register_global_stop_hotkey,
             hotkeys::unregister_global_stop_hotkey,
             app_handlers::get_app_data_dir,

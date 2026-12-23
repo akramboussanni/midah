@@ -4,6 +4,7 @@ import { TabType, Hotkey } from './types';
 import { useAudio } from './hooks/useAudio';
 import { useSounds } from './hooks/useSounds';
 import { useHotkeys } from './hooks/useHotkeys';
+import { useHotkeyStatus } from './hooks/useHotkeyStatus';
 import { useViewPreference } from './hooks/useViewPreference';
 import { Header } from './components/Header';
 import { Navigation } from './components/Navigation';
@@ -89,6 +90,7 @@ function App() {
     getGlobalStopHotkey,
     reloadBindings: reloadHotkeyBindings,
   } = useHotkeys();
+  const { status: hotkeyStatus, problem: hotkeyProblem } = useHotkeyStatus();
 
   const filteredSounds = sounds.filter(sound => {
     const searchText = searchQuery.toLowerCase();
@@ -515,8 +517,28 @@ function App() {
                   {settingsTab === 'hotkeys' && (
                     <>
                       {hotkeysError && <p role="alert" className="error-text">{hotkeysError}</p>}
+                      {hotkeyStatus?.backend === 'portal' && (
+                        <div className="flex items-center justify-between gap-6 text-sm">
+                          {hotkeyStatus.error ? (
+                            <p role="alert" className="error-text">Your desktop didn't accept the hotkeys: {hotkeyStatus.error}</p>
+                          ) : hotkeyStatus.waiting ? (
+                            <p role="status">Approve the new hotkeys in the window your desktop opened.</p>
+                          ) : (
+                            <p className="text-dim">Hotkeys work in every app and game. Your desktop asks you to approve each new one.</p>
+                          )}
+                          {hotkeyStatus.canConfigure && Object.keys(hotkeyStatus.triggers).length > 0 && (
+                            <button onClick={() => invoke('open_hotkey_settings').catch(console.error)} className="btn flex-shrink-0">System shortcuts</button>
+                          )}
+                        </div>
+                      )}
+                      {hotkeyStatus?.backend === 'x11' && (
+                        <div className="text-sm">
+                          <p className="text-danger-text">Hotkeys only work while an X11 app or game is focused.</p>
+                          <p className="break-words text-xs text-dim">Your desktop doesn't offer global shortcuts to apps: {hotkeyStatus.error}</p>
+                        </div>
+                      )}
                       <Group title="Playback">
-                        <Row label="Stop all sounds">
+                        <Row label="Stop all sounds" hint={hotkeyProblem('global_stop', globalStopHotkey)}>
                           <div className="w-80">
                             <HotkeyInput
                               value={globalStopHotkey}
@@ -547,13 +569,18 @@ function App() {
                       <Group title="Sounds">
                         {sounds.length === 0 && <Row label={hotkeysLoading ? 'Loading…' : 'No sounds yet'} />}
                         {sounds.map(sound => (
-                          <Row key={sound.id} label={sound.display_name || sound.name}>
+                          <Row key={sound.id} label={sound.display_name || sound.name} hint={hotkeyProblem(`sound_${sound.id}`, sound.hotkey)}>
                             <div className="w-80">
                               <HotkeyInput
                                 value={typeof sound.hotkey === 'string' ? undefined : sound.hotkey}
                                 onChange={(hotkey: Hotkey) => handleSetHotkey(sound.id, hotkey)}
                               />
                             </div>
+                            {sound.hotkey && (
+                              <button title="Clear hotkey" className="text-dim hover:text-fg" onClick={() => handleSetHotkey(sound.id, undefined)}>
+                                <X className="h-4 w-4" />
+                              </button>
+                            )}
                           </Row>
                         ))}
                       </Group>

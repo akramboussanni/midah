@@ -121,9 +121,10 @@ export const useSounds = () => {
     }
   };
 
-  const handleSetHotkey = async (soundId: string, hotkey: Hotkey) => {
+  const handleSetHotkey = async (soundId: string, hotkey: Hotkey | undefined) => {
     try {
-      await registerHotkey(hotkey.key, hotkey.modifiers, soundId);
+      if (hotkey) await registerHotkey(hotkey.key, hotkey.modifiers, soundId);
+      else await invoke('update_sound_hotkey', { id: soundId, newHotkey: null });
       setSounds(prevSounds =>
         prevSounds.map(sound =>
           sound.id === soundId ? { ...sound, hotkey } : sound

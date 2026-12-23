@@ -96,3 +96,13 @@ export interface VoiceStatus {
   progress?: number | null;
   message?: string | null;
 }
+
+export interface HotkeyStatus {
+  /** "portal": Wayland, through the desktop. "x11": Wayland without that, so only some windows. */
+  backend: 'native' | 'portal' | 'x11';
+  error?: string | null;
+  waiting: boolean;
+  /** Key in use per binding id, as the desktop names it; empty when the hotkey isn't active. */
+  triggers: Record<string, string>;
+  canConfigure: boolean;
+}

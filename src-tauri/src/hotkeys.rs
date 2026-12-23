@@ -3,6 +3,7 @@ use chrono::{DateTime, Utc};
 use rdev::{listen, Event, EventType, Key};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 use tokio::sync::mpsc;
@@ -44,6 +45,30 @@ pub struct HotkeyManager {
     key_map: Mutex<HashMap<(String, Modifiers), String>>,
     event_sender: mpsc::Sender<HotkeyAction>,
     modifier_state: Mutex<Modifiers>,
+    status: Mutex<HotkeyStatus>,
+    /// The desktop delivers the hotkeys; ignore what rdev sees, or they'd fire twice.
+    portal_active: AtomicBool,
+    #[cfg(target_os = "linux")]
+    portal: OnceCell<mpsc::UnboundedSender<crate::external::shortcuts_portal::Msg>>,
+}
+
+/// How hotkeys work on this system, for the settings page.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyStatus {
+    /// "native", "portal" (Wayland, through the desktop) or "x11" (Wayland without the portal).
+    pub backend: String,
+    pub error: Option<String>,
+    /// The desktop is asking the user to approve shortcuts.
+    pub waiting: bool,
+    /// Portal: the key the desktop uses per binding id; empty when it isn't active.
+    pub triggers: HashMap<String, String>,
+    pub can_configure: bool,
+}
+
+/// One spelling per key: the UI says "Enter" and " ", rdev's names here are "ENTER" and "SPACE".
+fn normalize_key(key: &str) -> String {
+    if key == " " { "SPACE".into() } else { key.to_uppercase() }
 }
 
 impl HotkeyManager {
@@ -53,6 +78,33 @@ impl HotkeyManager {
             key_map: Mutex::new(HashMap::new()),
             event_sender,
             modifier_state: Mutex::new(Modifiers::default()),
+            status: Mutex::new(HotkeyStatus { backend: "native".into(), ..Default::default() }),
+            portal_active: AtomicBool::new(false),
+            #[cfg(target_os = "linux")]
+            portal: OnceCell::new(),
+        }
+    }
+
+    pub fn update_status(&self, f: impl FnOnce(&mut HotkeyStatus)) -> HotkeyStatus {
+        let mut s = self.status.lock().unwrap();
+        f(&mut s);
+        s.clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn set_portal_active(&self, on: bool) {
+        self.portal_active.store(on, Ordering::Relaxed);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub async fn trigger(&self, action: HotkeyAction) {
+        let _ = self.event_sender.send(action).await;
+    }
+
+    fn changed(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(tx) = self.portal.get() {
+            let _ = tx.send(crate::external::shortcuts_portal::Msg::Changed);
         }
     }
 
@@ -77,9 +129,16 @@ impl HotkeyManager {
             sound_id: sound_id.clone(),
             created_at: Utc::now(),
         };
-        self.bindings.lock().unwrap().insert(id.clone(), binding);
-        self.key_map.lock().unwrap().insert((key.clone(), modifiers), id.clone());
-        
+        let old = self.bindings.lock().unwrap().insert(id.clone(), binding);
+        {
+            let mut key_map = self.key_map.lock().unwrap();
+            if let Some(old) = old {
+                key_map.remove(&(normalize_key(&old.key), old.modifiers));
+            }
+            key_map.insert((normalize_key(&key), modifiers), id.clone());
+        }
+        self.changed();
+
         if persist {
             if let HotkeyAction::PlaySound { sound_id: _ } = action {
                 if let Some(ref s_id) = sound_id {
@@ -94,7 +153,8 @@ impl HotkeyManager {
     pub fn remove_binding(&self, id: &str) -> bool {
         let mut bindings = self.bindings.lock().unwrap();
         if let Some(binding) = bindings.remove(id) {
-            self.key_map.lock().unwrap().remove(&(binding.key.clone(), binding.modifiers));
+            self.key_map.lock().unwrap().remove(&(normalize_key(&binding.key), binding.modifiers));
+            self.changed();
             if id == "global_stop" {
                 let _ = crate::database::remove_hotkey_binding(id);
             }
@@ -107,10 +167,11 @@ impl HotkeyManager {
     pub fn update_binding(&self, id: &str, key: String, modifiers: Modifiers) -> bool {
         let mut bindings = self.bindings.lock().unwrap();
         if let Some(binding) = bindings.get_mut(id) {
-            self.key_map.lock().unwrap().remove(&(binding.key.clone(), binding.modifiers));
+            self.key_map.lock().unwrap().remove(&(normalize_key(&binding.key), binding.modifiers));
             binding.key = key.clone();
             binding.modifiers = modifiers;
-            self.key_map.lock().unwrap().insert((key, modifiers), id.to_string());
+            self.key_map.lock().unwrap().insert((normalize_key(&key), modifiers), id.to_string());
+            self.changed();
             true
         } else {
             false
@@ -122,6 +183,9 @@ impl HotkeyManager {
     }
 
     pub fn handle_event(&self, event: &Event) {
+        if self.portal_active.load(Ordering::Relaxed) {
+            return;
+        }
         match event.event_type {
             EventType::KeyPress(key) => {
                 self.update_modifier_state(key, true);
@@ -131,8 +195,15 @@ impl HotkeyManager {
                 if !is_modifier_key(key) {
                     let current_modifiers = *self.modifier_state.lock().unwrap();
                     let key_map = self.key_map.lock().unwrap();
-                    
-                    if let Some(binding_id) = key_map.get(&(key_str, current_modifiers)) {
+                    // The UI stores what a key types ("!"), which rdev only sometimes knows.
+                    let typed = event.name.as_deref().map(normalize_key);
+                    let shifted = current_modifiers.shift.then(|| us_shifted_digit(&key_str)).flatten();
+
+                    if let Some(binding_id) = [Some(key_str), typed, shifted]
+                        .into_iter()
+                        .flatten()
+                        .find_map(|k| key_map.get(&(k, current_modifiers)))
+                    {
                         if let Some(binding) = self.bindings.lock().unwrap().get(binding_id) {
                             let _ = self.event_sender.blocking_send(binding.action.clone());
                         }
@@ -306,7 +377,23 @@ pub async fn unregister_global_stop_hotkey(_app: tauri::AppHandle) -> Result<(),
     }
 }
 
-pub fn init_hotkeys() -> mpsc::Receiver<HotkeyAction> {
+#[tauri::command]
+pub async fn get_hotkey_status() -> Result<HotkeyStatus, String> {
+    let manager = HOTKEY_MANAGER.get().ok_or("Hotkey manager not initialized")?;
+    Ok(manager.update_status(|_| {}))
+}
+
+/// Opens the desktop's own settings page for Midah's hotkeys.
+#[tauri::command]
+pub async fn open_hotkey_settings() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(tx) = HOTKEY_MANAGER.get().and_then(|m| m.portal.get()) {
+        let _ = tx.send(crate::external::shortcuts_portal::Msg::Configure);
+    }
+    Ok(())
+}
+
+pub fn init_hotkeys(_app: &AppHandle) -> mpsc::Receiver<HotkeyAction> {
     let (tx, rx) = mpsc::channel(100);
     let manager = Arc::new(HotkeyManager::new(tx));
     
@@ -347,9 +434,46 @@ pub fn init_hotkeys() -> mpsc::Receiver<HotkeyAction> {
         }
     }
     
+    #[cfg(target_os = "linux")]
+    if crate::external::shortcuts_portal::on_wayland() {
+        let _ = manager.portal.set(crate::external::shortcuts_portal::start(_app.clone(), manager.clone()));
+    }
     manager.clone().start_listening();
     HOTKEY_MANAGER.set(manager).unwrap();
     rx
+}
+
+fn us_shifted_digit(key: &str) -> Option<String> {
+    let i = "1234567890".find(key).filter(|_| key.len() == 1)?;
+    Some(")!@#$%^&*("[(i + 1) % 10..][..1].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shifted_digits() {
+        assert_eq!(us_shifted_digit("1").as_deref(), Some("!"));
+        assert_eq!(us_shifted_digit("9").as_deref(), Some("("));
+        assert_eq!(us_shifted_digit("0").as_deref(), Some(")"));
+        assert_eq!(us_shifted_digit("A"), None);
+    }
+
+    #[test]
+    fn a_new_key_replaces_the_old_one() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let m = HotkeyManager::new(tx);
+        let press = |k, name: Option<&str>| m.handle_event(&Event { time: std::time::SystemTime::now(), name: name.map(Into::into), event_type: EventType::KeyPress(k) });
+        m.add_binding_no_persist("Enter".into(), Modifiers::default(), HotkeyAction::StopAllSounds, None).unwrap();
+        press(Key::Return, None);
+        assert!(rx.try_recv().is_ok());
+        m.add_binding_no_persist("5".into(), Modifiers::default(), HotkeyAction::StopAllSounds, None).unwrap();
+        press(Key::Return, None);
+        assert!(rx.try_recv().is_err(), "the old key no longer works");
+        press(Key::Num5, Some("5"));
+        assert!(rx.try_recv().is_ok());
+    }
 }
 
 fn is_modifier_key(key: Key) -> bool {
@@ -403,6 +527,36 @@ fn key_to_string(key: Key) -> String {
         Return => "ENTER",
         Tab => "TAB",
         Backspace => "BACKSPACE",
+        Num0 => "0",
+        Num1 => "1",
+        Num2 => "2",
+        Num3 => "3",
+        Num4 => "4",
+        Num5 => "5",
+        Num6 => "6",
+        Num7 => "7",
+        Num8 => "8",
+        Num9 => "9",
+        Kp0 => "NUM0",
+        Kp1 => "NUM1",
+        Kp2 => "NUM2",
+        Kp3 => "NUM3",
+        Kp4 => "NUM4",
+        Kp5 => "NUM5",
+        Kp6 => "NUM6",
+        Kp7 => "NUM7",
+        Kp8 => "NUM8",
+        Kp9 => "NUM9",
+        UpArrow => "ARROWUP",
+        DownArrow => "ARROWDOWN",
+        LeftArrow => "ARROWLEFT",
+        RightArrow => "ARROWRIGHT",
+        Insert => "INSERT",
+        Delete => "DELETE",
+        Home => "HOME",
+        End => "END",
+        PageUp => "PAGEUP",
+        PageDown => "PAGEDOWN",
         _ => "UNKNOWN",
     }.to_string()
 }

@@ -104,6 +104,9 @@ pub async fn remove_sound(id: String, delete_file: Option<bool>) -> Result<(), S
         }
     }
     database::remove_sound(&id).map_err(|e| e.to_string())?;
+    if let Some(hotkeys) = crate::hotkeys::HOTKEY_MANAGER.get() {
+        hotkeys.remove_binding(&format!("sound_{}", id));
+    }
     info!("Removed sound with id: {} (delete_file: {})", id, delete_file);
     Ok(())
 }
