@@ -14,7 +14,7 @@ export const Navigation = ({ activeTab, onTabChange }: NavigationProps) => {
   ];
 
   return (
-    <nav className="border-b border-gray-800 bg-gray-900/20">
+    <nav className="flex-shrink-0 border-b border-gray-800 bg-gray-900/20">
       <div className="container mx-auto px-6">
         <div className="flex space-x-8">
           {tabs.map(({ id, label, icon: Icon }) => (

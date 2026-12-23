@@ -276,7 +276,7 @@ function App() {
 
   return (
     <DependencyProvider>
-      <div className="min-h-screen" style={{ background: 'rgba(10,13,19,0.98)' }}>
+      <div className="h-screen flex flex-col overflow-hidden" style={{ background: 'rgba(10,13,19,0.98)' }}>
         <Header
           virtualVolume={virtualVolume}
           outputVolume={outputVolume}
@@ -287,7 +287,7 @@ function App() {
         
       <Navigation activeTab={activeTab} onTabChange={handleTabChange} />
 
-        <main className="flex h-screen pt-0" style={{ background: 'rgba(10,13,19,0.98)' }}>
+        <main className="flex flex-1 min-h-0 overflow-y-auto" style={{ background: 'rgba(10,13,19,0.98)' }}>
           {activeTab === 'sounds' && (
             <div className="flex w-full">
               <CategorySidebar

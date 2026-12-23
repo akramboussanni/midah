@@ -1,5 +1,6 @@
 import { Music, Sparkles, Mic, Volume2, Minus, X, Maximize2, Minimize2, MessageCircle } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useUpdater } from '../hooks/useUpdater';
@@ -36,6 +37,19 @@ export const Header = ({
     fetchVersion();
   }, []);
 
+  // The window can also be maximized by double-clicking the bar, snapping or a system shortcut.
+  useEffect(() => {
+    const appWindow = getCurrentWindow();
+    const sync = () => {
+      appWindow.isMaximized().then(setIsMaximized).catch(console.error);
+    };
+    sync();
+    const unlisten = appWindow.onResized(sync);
+    return () => {
+      unlisten.then(f => f());
+    };
+  }, []);
+
   const handleMinimize = async () => {
     try {
       await invoke('minimize_window');
@@ -47,10 +61,33 @@ export const Header = ({
   const handleMaximize = async () => {
     try {
       await invoke('toggle_maximize');
-      setIsMaximized(!isMaximized);
     } catch (error) {
       console.error('Failed to toggle maximize window:', error);
     }
+  };
+
+  // Windows drags the bar natively (see .title-bar in index.css) and never sends these events.
+  // Elsewhere, wait for the pointer to move: starting on mousedown, as data-tauri-drag-region does,
+  // hands the pointer to the window manager and swallows double-clicks on Linux.
+  const handleTitleBarMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0 || (e.target as Element).closest('button')) return;
+    const { screenX, screenY } = e;
+    const stop = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', stop);
+    };
+    const move = (m: MouseEvent) => {
+      if (!(m.buttons & 1)) return stop();
+      if (Math.hypot(m.screenX - screenX, m.screenY - screenY) < 3) return;
+      stop();
+      getCurrentWindow().startDragging().catch(console.error);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', stop);
+  };
+
+  const handleTitleBarDoubleClick = (e: React.MouseEvent) => {
+    if (!(e.target as Element).closest('button')) handleMaximize();
   };
 
   const handleClose = async () => {
@@ -62,12 +99,13 @@ export const Header = ({
   };
 
   return (
-    <header className="glass border-b border-gray-800 sticky top-0 z-50" style={{ background: '#0a0d13' }}>
+    <header className="glass border-b border-gray-800 flex-shrink-0 z-50" style={{ background: '#0a0d13' }}>
 
       <div 
-        className="h-8 border-b border-gray-800 flex items-center justify-between px-4 cursor-move"
+        className="h-8 border-b border-gray-800 flex items-center justify-between px-4 title-bar"
         style={{ background: '#090b10' }}
-        data-tauri-drag-region
+        onMouseDown={handleTitleBarMouseDown}
+        onDoubleClick={handleTitleBarDoubleClick}
       >
         <div className="flex items-center space-x-2">
           <div className="relative">
@@ -86,7 +124,6 @@ export const Header = ({
               }
             }}
             className="px-2 py-0.5 text-xs font-mono bg-indigo-600 hover:bg-indigo-500 text-white rounded mr-1 flex items-center space-x-1"
-            data-tauri-drag-region="none"
             title="Join our Discord server"
           >
             <MessageCircle className="h-3 w-3" />
@@ -96,7 +133,6 @@ export const Header = ({
             <button
               onClick={() => setShowDialog(true)}
               className="px-2 py-0.5 text-xs font-mono bg-blue-700 hover:bg-blue-600 text-white rounded mr-1"
-              data-tauri-drag-region="none"
               title={update.is_linux ? `New version v${update.version} available` : `Update to v${update.version}`}
             >
               {update.is_linux ? `New v${update.version}` : `Update v${update.version}`}
@@ -179,7 +215,7 @@ export const Header = ({
       </div>
       {showDialog && update && typeof document !== 'undefined' && createPortal(
         (
-          <div className="fixed inset-0 z-[1000] flex items-center justify-center" data-tauri-drag-region="none">
+          <div className="fixed inset-0 z-[1000] flex items-center justify-center">
             <div className="absolute inset-0 bg-black/70" onClick={() => { setShowDialog(false); }} />
             <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-2xl w-full mx-4 p-4">
               <div className="flex items-center justify-between mb-2">

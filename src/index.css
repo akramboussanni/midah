@@ -429,18 +429,14 @@
 }
 
 
-[data-tauri-drag-region] {
+.title-bar {
   -webkit-app-region: drag;
+  -webkit-user-select: none;
   user-select: none;
 }
 
-[data-tauri-drag-region] button {
+.title-bar button {
   -webkit-app-region: no-drag;
-}
-
-
-[data-tauri-drag-region] * {
-  user-select: none;
 }
 
 
