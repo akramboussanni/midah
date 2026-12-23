@@ -72,7 +72,7 @@ export const VoiceIsolation = ({ onUpdateEffect, busy }: Props) => {
         </button>
       </div>
       {text && (
-        <p className={`text-xs mt-2 ${status.state === 'error' ? 'text-red-400' : 'text-gray-400'}`}>{text}</p>
+        <p className={`text-sm mt-2 ${status.state === 'error' ? 'text-red-400' : 'text-gray-400'}`}>{text}</p>
       )}
       {status.enabled && status.state === 'downloading' && (
         <div className="h-1 mt-2 rounded bg-gray-700 overflow-hidden">
@@ -91,10 +91,10 @@ export const VoiceIsolation = ({ onUpdateEffect, busy }: Props) => {
           {status.state === 'on' && (
             <button
               onClick={() => invoke('relearn_voice').catch(() => {})}
-              className="mt-2 text-xs text-gray-400 hover:text-gray-200 underline underline-offset-2"
+              className="mt-2 text-sm text-gray-400 hover:text-gray-200 underline underline-offset-2"
             >Learn my voice again</button>
           )}
-          <p className="text-xs text-gray-500 mt-2">Turn off noise suppression in Discord, or it muffles your sounds.</p>
+          <p className="text-sm text-gray-500 mt-2">Turn off noise suppression in Discord, or it muffles your sounds.</p>
         </>
       )}
     </div>

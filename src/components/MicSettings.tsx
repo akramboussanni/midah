@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { MicStatus } from '../types';
+import { Select } from './Select';
 import { VoiceIsolation } from './VoiceIsolation';
 
 interface MicSettingsProps {
@@ -22,7 +23,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
 
   return (
     <div className="panel">
-      <h3 className="text-base font-semibold">Microphone</h3>
+      <h3 className="text-base font-medium">Microphone</h3>
       <div className="space-y-4 mt-4">
           {!status && <p className="text-sm text-gray-400">Checking…</p>}
           {status && !status.supported && (
@@ -39,15 +40,12 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
               </p>
               <div className="flex items-center justify-between py-2 gap-3">
                 <span className="text-sm text-gray-300">{isWindows ? 'Microphone' : 'Your microphone'}</span>
-                <select
+                <Select
+                  label={isWindows ? 'Microphone' : 'Your microphone'}
                   value={selected}
-                  onChange={e => setPicked(e.target.value)}
-                  className="field w-72"
-                >
-                  {devices.map(d => (
-                    <option key={d.id} value={d.id}>{d.label}{d.is_default ? ' (default)' : ''}</option>
-                  ))}
-                </select>
+                  options={devices.map(d => ({ value: d.id, label: `${d.label}${d.is_default ? ' (default)' : ''}` }))}
+                  onChange={setPicked}
+                />
               </div>
               <div className="flex gap-2">
                 {selectedDevice?.enabled ? (
@@ -65,7 +63,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
                 )}
               </div>
               {isWindows && !selectedDevice?.enabled && (
-                <p className="text-xs text-gray-500">Windows will ask for permission, and audio cuts out for a second.</p>
+                <p className="text-sm text-gray-500">Windows will ask for permission, and audio cuts out for a second.</p>
               )}
               {error && <p role="alert" className="error-text whitespace-pre-wrap">{error}</p>}
               {status.active && (
@@ -83,7 +81,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
                     onChange={e => onMicVolumeChange(parseFloat(e.target.value))}
                     className="w-full"
                   />
-                  <span className="text-xs text-gray-100 min-w-[32px] text-right">{Math.round(micVolume * 100)}%</span>
+                  <span className="text-xs text-gray-400 min-w-[32px] text-right">{Math.round(micVolume * 100)}%</span>
                 </div>
               </div>
             </>

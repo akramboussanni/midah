@@ -49,8 +49,8 @@ export const PlaybackProgress: React.FC<PlaybackProgressProps> = ({ duration, cu
   return (
     <div className="w-full">
       <div className="flex items-center justify-between text-xs text-gray-400 mb-1">
-        <span className="tabular-nums">{formatTime(timeNow)}</span>
-        <span className="tabular-nums">{formatTime(duration)}</span>
+        <span>{formatTime(timeNow)}</span>
+        <span>{formatTime(duration)}</span>
       </div>
       <div 
         className={`w-full rounded-full h-1 ${disabled ? 'bg-gray-800' : 'bg-gray-800 cursor-pointer'}`}

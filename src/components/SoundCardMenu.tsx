@@ -148,13 +148,13 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
     <div ref={menuRef} style={style} className="bg-gray-900 border border-gray-700 rounded-lg shadow-lg">
       <div className="py-1 space-y-1">
 
-        <div className="px-4 py-2 text-xs text-gray-400 flex items-center gap-2">
+        <div className="px-4 py-2 text-sm text-gray-400 flex items-center gap-2">
           <span>ID:</span>
           <input
             type="text"
             value={sound.id}
             readOnly
-            className="bg-gray-800 border border-gray-700 rounded px-1 py-0.5 text-xs w-full cursor-copy"
+            className="bg-gray-800 border border-gray-700 rounded px-1 py-0.5 text-sm w-full cursor-copy"
             onFocus={e => e.target.select()}
             onClick={e => (e.target as HTMLInputElement).select()}
           />
@@ -163,7 +163,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         {/* Volume Slider - At the top */}
         {onVolumeChange && (
           <div className="px-4 py-2 border-t border-gray-800">
-            <div className="text-xs text-gray-400 mb-2">Volume</div>
+            <div className="text-sm text-gray-300 mb-2">Volume</div>
             <VolumeSlider
               value={sound.volume}
               onChange={(v) => onVolumeChange(sound.id, v)}
@@ -172,7 +172,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         )}
 
         {duration > 0 && (
-          <div className="px-4 py-2 text-xs text-gray-400 flex items-center gap-2">
+          <div className="px-4 py-2 text-sm text-gray-400 flex items-center gap-2">
             <Clock className="h-3 w-3" />
             <span>Duration: {formatTime(duration)}</span>
           </div>
@@ -185,7 +185,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
           }}
           className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gray-800 flex items-center space-x-2"
         >
-          <span>Set Hotkey</span>
+          <span>Set hotkey</span>
           {sound.hotkey && (
             <span className="ml-auto text-xs text-gray-400">{hotkeyToString(sound.hotkey)}</span>
           )}
@@ -197,7 +197,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
           }}
           className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gray-800 flex items-center space-x-2"
         >
-          <span>Set Display Name</span>
+          <span>Set display name</span>
           {sound.display_name && (
             <span className="ml-auto text-xs text-gray-400">
               {sound.display_name}
@@ -241,7 +241,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                 const normalized = category;
                 const checked = current.includes(normalized);
                 return (
-                  <label key={category} className="flex items-center gap-2 text-xs text-gray-300">
+                  <label key={category} className="flex items-center gap-2 text-sm text-gray-300">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -259,7 +259,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
               })}
               <button
                 onClick={() => { setShowNewCategoryInput(true); setNewCategoryName(''); }}
-                className="mt-2 w-full text-left text-xs text-gray-300 hover:text-white hover:bg-gray-800/50 px-2 py-1 rounded"
+                className="mt-2 w-full text-left text-sm text-gray-300 hover:text-white hover:bg-gray-800/50 px-2 py-1 rounded"
               >
                 + Create New Category
               </button>
@@ -271,7 +271,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
                 placeholder="Category name"
-                className="w-full px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded text-white placeholder-gray-400"
+                className="w-full field"
                 onKeyPress={(e) => {
                   if (e.key === 'Enter' && newCategoryName.trim()) {
                     const current = sound.categories || (sound.category ? [sound.category] : []);
@@ -294,7 +294,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                       setNewCategoryName('');
                     }
                   }}
-                  className="flex-1 px-2 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded font-medium"
+                  className="btn btn-light flex-1"
                 >
                   Set
                 </button>
@@ -303,7 +303,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                     setShowNewCategoryInput(false);
                     setNewCategoryName('');
                   }}
-                  className="flex-1 px-2 py-1 text-xs bg-gray-600 hover:bg-gray-700 text-white rounded font-medium"
+                  className="btn flex-1"
                 >
                   Cancel
                 </button>
@@ -320,7 +320,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
           className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gray-800 flex items-center space-x-2"
         >
           <Clock className="h-4 w-4" />
-          <span>Set Start Position</span>
+          <span>Set start position</span>
           {sound.startPosition && (
             <span className="ml-auto text-xs text-gray-400">
               {formatTime(sound.startPosition)}
@@ -337,7 +337,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
           className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-gray-800 flex items-center space-x-2"
         >
           <Headphones className="h-4 w-4" />
-          <span>Play Local Only</span>
+          <span>Play local only</span>
         </button>
 
 
@@ -361,19 +361,19 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
             <div className="space-y-2">
               <button
                 onClick={async (e) => { e.stopPropagation(); console.log('[SoundCardMenu] Confirm remove (keep file)', { id: sound.id }); await onRemove(sound.id, false); setShowRemoveDialog(false); onClose(); }}
-                className="w-full px-3 py-2 text-left text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 rounded"
+                className="btn w-full"
               >
                 Remove from Midah (keep file)
               </button>
               <button
                 onClick={async (e) => { e.stopPropagation(); console.log('[SoundCardMenu] Confirm remove (delete file)', { id: sound.id }); await onRemove(sound.id, true); setShowRemoveDialog(false); onClose(); }}
-                className="w-full px-3 py-2 text-left text-xs bg-red-600 hover:bg-red-700 text-white rounded"
+                className="btn btn-danger w-full"
               >
                 Delete file from disk
               </button>
               <button
                 onClick={(e) => { e.stopPropagation(); setShowRemoveDialog(false); }}
-                className="w-full px-3 py-2 text-left text-xs bg-gray-700 hover:bg-gray-600 text-gray-200 rounded"
+                className="btn w-full"
               >
                 Cancel
               </button>
@@ -392,10 +392,10 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
       {showDisplayNameInput && (
         <div className="space-y-3 p-3 rounded bg-gray-800/30 border border-gray-700/30">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium text-gray-300">Display Name</label>
+            <label className="text-sm text-gray-300">Display name</label>
             <button
               onClick={() => setShowDisplayNameInput(false)}
-              className="text-xs text-gray-400 hover:text-gray-300"
+              className="text-sm text-gray-400 hover:text-gray-300"
             >
               ×
             </button>
@@ -407,7 +407,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Enter display name (leave empty to use filename)"
-              className="w-full px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded text-white placeholder-gray-400"
+              className="w-full field"
               onKeyPress={(e) => {
                 if (e.key === 'Enter') {
                   const finalName = displayName.trim() || null;
@@ -424,7 +424,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   onSetDisplayName(sound.id, finalName);
                   setShowDisplayNameInput(false);
                 }}
-                className="flex-1 px-2 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded"
+                className="btn btn-light flex-1"
               >
                 Save
               </button>
@@ -433,7 +433,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   setDisplayName(sound.display_name || '');
                   setShowDisplayNameInput(false);
                 }}
-                className="flex-1 px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded"
+                className="btn flex-1"
               >
                 Cancel
               </button>
@@ -446,10 +446,10 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
       {showStartPositionInput && (
         <div className="space-y-3 p-3 rounded bg-gray-800/30 border border-gray-700/30">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium text-gray-300">Start Position</label>
+            <label className="text-sm text-gray-300">Start position</label>
             <button
               onClick={() => setShowStartPositionInput(false)}
-              className="text-xs text-gray-400 hover:text-gray-300"
+              className="text-sm text-gray-400 hover:text-gray-300"
             >
               ×
             </button>
@@ -460,7 +460,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs text-gray-400">
                   <span>0:00</span>
-                  <span className="tabular-nums">{formatTime(startPosition)}</span>
+                  <span>{formatTime(startPosition)}</span>
                   <span>{formatTime(duration)}</span>
                 </div>
                 <input
@@ -484,7 +484,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                     const value = parseFloat(e.target.value) || 0;
                     setStartPosition(Math.min(value, duration));
                   }}
-                  className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded"
+                  className="flex-1 field min-w-0"
                   placeholder="0.0"
                 />
                 <span className="text-xs text-gray-400">sec</span>
@@ -494,7 +494,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                     setShowStartPositionInput(false);
                     onClose();
                   }}
-                  className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded"
+                  className="btn btn-light"
                 >
                   Set
                 </button>
@@ -511,7 +511,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   const value = parseFloat(e.target.value) || 0;
                   setStartPosition(Math.max(0, value));
                 }}
-                className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded"
+                className="flex-1 field min-w-0"
                 placeholder="0.0"
               />
               <span className="text-xs text-gray-400">sec</span>
@@ -521,7 +521,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   setShowStartPositionInput(false);
                   onClose();
                 }}
-                className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded"
+                className="btn btn-light"
               >
                 Set
               </button>

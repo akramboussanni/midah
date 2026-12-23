@@ -31,7 +31,7 @@ export const ViewToggle = ({ view, onViewChange, isLoading = false }: ViewToggle
             ? 'bg-gray-700 text-white'
             : 'text-gray-400 hover:text-white hover:bg-gray-700/50'
         }`}
-        title="Grid View"
+        title="Grid view"
       >
         <Grid className="h-4 w-4" />
       </button>
@@ -42,7 +42,7 @@ export const ViewToggle = ({ view, onViewChange, isLoading = false }: ViewToggle
             ? 'bg-gray-700 text-white'
             : 'text-gray-400 hover:text-white hover:bg-gray-700/50'
         }`}
-        title="List View"
+        title="List view"
       >
         <List className="h-4 w-4" />
       </button>

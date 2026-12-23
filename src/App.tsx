@@ -19,6 +19,7 @@ import { HotkeySetting } from './components/HotkeySetting';
 import { listen } from '@tauri-apps/api/event';
 import { PlayingDrawer } from './components/PlayingDrawer';
 import { MicSettings } from './components/MicSettings';
+import { Select } from './components/Select';
 
 
 
@@ -28,7 +29,6 @@ function App() {
   const [selectedCategory, setSelectedCategory] = useState('All');
 
   const [concurrentAudio, setConcurrentAudio] = useState(true);
-  const [showAllOutputDevices, setShowAllOutputDevices] = useState(false);
   const [dbCategories, setDbCategories] = useState<string[]>([]);
   const [settingsTab, setSettingsTab] = useState<'devices' | 'general' | 'hotkeys'>('devices');
   const [showHelpDialog, setShowHelpDialog] = useState(false);
@@ -58,7 +58,7 @@ function App() {
     loadMicStatus,
     enableMic,
     disableMic,
-  } = useAudio(showAllOutputDevices);
+  } = useAudio();
 
   const {
     sounds: rawSounds,
@@ -133,7 +133,6 @@ function App() {
 
   useEffect(() => {
     loadConcurrentAudioSetting();
-    loadShowAllOutputDevicesSetting();
     loadCategories();
   }, []);
 
@@ -190,30 +189,6 @@ function App() {
   const handleConcurrentAudioChange = (value: boolean) => {
     setConcurrentAudio(value);
     saveConcurrentAudioSetting(value);
-  };
-
-  const loadShowAllOutputDevicesSetting = async () => {
-    try {
-      const setting = await invoke<string | null>('get_setting', { key: 'show_all_output_devices' });
-      if (setting !== null) {
-        setShowAllOutputDevices(setting === 'true');
-      }
-    } catch (error) {
-      console.error('Failed to load show all output devices setting:', error);
-    }
-  };
-
-  const saveShowAllOutputDevicesSetting = async (value: boolean) => {
-    try {
-      await invoke('save_setting', { key: 'show_all_output_devices', value: value.toString() });
-    } catch (error) {
-      console.error('Failed to save show all output devices setting:', error);
-    }
-  };
-
-  const handleShowAllOutputDevicesChange = (value: boolean) => {
-    setShowAllOutputDevices(value);
-    saveShowAllOutputDevicesSetting(value);
   };
 
   useEffect(() => {
@@ -347,7 +322,7 @@ function App() {
                     {micStatus && !micStatus.active && (
                       <button
                         onClick={() => setShowHelpDialog(true)}
-                        className="text-xs text-gray-400 hover:text-gray-200 mr-3"
+                        className="text-sm text-gray-400 hover:text-gray-200 mr-3"
                       >Nobody can hear me!</button>
                     )}
                     <ViewToggle view={currentView} onViewChange={setCurrentView} isLoading={viewLoading} />
@@ -355,7 +330,7 @@ function App() {
                       <button
                         onClick={handleImportAudio}
                         className="bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg transition-colors duration-200"
-                        title="Import Audio"
+                        title="Import audio"
                       >
                         <Plus className="h-5 w-5" />
                       </button>
@@ -366,14 +341,14 @@ function App() {
                     <button
                       onClick={() => setIsPlayingDrawerOpen(true)}
                       className="bg-gray-700 hover:bg-gray-600 text-white p-2 rounded-lg transition-colors duration-200"
-                      title="Show Playing"
+                      title="Show playing"
                     >
                       <ListMusic className="h-5 w-5" />
                     </button>
                     <button
                       onClick={handleStopAllSounds}
                       className="bg-red-600 hover:bg-red-700 text-white p-2 rounded-lg transition-colors duration-200"
-                      title="Stop All Sounds"
+                      title="Stop all sounds"
                     >
                       <StopCircle className="h-5 w-5" />
                     </button>
@@ -464,7 +439,7 @@ function App() {
               <div className="absolute inset-0 bg-black/70" onClick={() => setShowHelpDialog(false)}></div>
               <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-base font-semibold">Play sounds through your mic</h3>
+                  <h3 className="text-base font-medium">Play sounds through your mic</h3>
                   <button onClick={() => setShowHelpDialog(false)} className="text-gray-400 hover:text-gray-200">
                     <X className="h-5 w-5" />
                   </button>
@@ -505,19 +480,16 @@ function App() {
               {settingsTab === 'devices' && (
                 <>
                   <div className="panel">
-                    <h3 className="text-base font-semibold">Output</h3>
+                    <h3 className="text-base font-medium">Output</h3>
                       <div className="space-y-4 mt-4">
                         <div className="flex items-center justify-between py-2">
                           <span className="text-sm text-gray-300">Play sounds on</span>
-                          <select
+                          <Select
+                            label="Play sounds on"
                             value={selectedOutputDevice}
-                            onChange={e => handleOutputDeviceChange(e.target.value)}
-                            className="field w-72"
-                          >
-                            {getOutputDevices().map(device => (
-                              <option key={device.name} value={device.name}>{device.name}</option>
-                            ))}
-                          </select>
+                            options={getOutputDevices().map(d => ({ value: d.name, label: d.label }))}
+                            onChange={handleOutputDeviceChange}
+                          />
                         </div>
                         <div className="py-2">
                           <label className="block text-sm text-gray-300 mb-1">Volume</label>
@@ -531,7 +503,7 @@ function App() {
                               onChange={e => handleOutputVolumeChange(parseFloat(e.target.value))}
                               className="w-full"
                             />
-                            <span className="text-xs text-gray-100 min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
+                            <span className="text-xs text-gray-400 min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
                           </div>
                         </div>
                       </div>
@@ -550,7 +522,7 @@ function App() {
               {settingsTab === 'general' && (
                 <>
                   <div className="panel space-y-4">
-                    <h3 className="text-base font-semibold">General Settings</h3>
+                    <h3 className="text-base font-medium">General</h3>
                     <div className="flex flex-col gap-3">
                       <label className="flex items-center space-x-2">
                         <input
@@ -559,27 +531,18 @@ function App() {
                           onChange={e => handleConcurrentAudioChange(e.target.checked)}
                         className="rounded border-gray-600 bg-gray-700 text-gray-300 focus:ring-gray-500"
                         />
-                        <span className="text-gray-300 text-sm">Allow concurrent audio (multiple sounds at once)</span>
-                      </label>
-                      <label className="flex items-center space-x-2">
-                        <input
-                          type="checkbox"
-                          checked={showAllOutputDevices}
-                          onChange={e => handleShowAllOutputDevicesChange(e.target.checked)}
-                        className="rounded border-gray-600 bg-gray-700 text-gray-300 focus:ring-gray-500"
-                        />
-                        <span className="text-gray-300 text-sm">Show all output devices</span>
+                        <span className="text-gray-300 text-sm">Play several sounds at once</span>
                       </label>
                     </div>
                   </div>
                   <div className="panel space-y-4">
-                    <h3 className="text-base font-semibold">Debug</h3>
+                    <h3 className="text-base font-medium">Debug</h3>
                     <div className="flex flex-wrap gap-2">
                     <button
                       onClick={debugAudioStatus}
                       className="btn"
                     >
-                      Debug Audio Status
+                      Debug audio status
                     </button>
                     <button
                       onClick={async () => {
@@ -591,7 +554,7 @@ function App() {
                       }}
                       className="btn"
                     >
-                      Test Hotkey (Ctrl+1)
+                      Test hotkey (Ctrl+1)
                     </button>
                     <button
                       onClick={async () => {
@@ -618,7 +581,7 @@ function App() {
               {settingsTab === 'hotkeys' && (
                 <>
                   <div className="panel space-y-4 mb-8">
-                    <h3 className="text-base font-semibold">Hotkeys</h3>
+                    <h3 className="text-base font-medium">Hotkeys</h3>
                     {hotkeysError && (
                       <div className="text-red-400 text-sm">
                         Error: {hotkeysError}
@@ -643,11 +606,11 @@ function App() {
                       />
                     </div>
                     <div className="mt-6">
-                      <h4 className="text-base font-semibold mb-2">Sound Hotkeys</h4>
+                      <h4 className="text-sm font-medium mb-2">Sound hotkeys</h4>
                       <div className="divide-y divide-gray-800">
                         {sounds.map(sound => (
                           <div key={sound.id} className="flex items-center py-2 gap-3">
-                            <span className="flex-1 truncate text-xs text-gray-400">{sound.name}</span>
+                            <span className="flex-1 truncate text-sm text-gray-300">{sound.name}</span>
                             <div style={{ minWidth: 0, flexShrink: 0 }}>
                               <HotkeyInput
                                 value={typeof sound.hotkey === 'string' ? undefined : sound.hotkey}

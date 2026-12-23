@@ -7,7 +7,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['Inter Variable', 'system-ui', 'sans-serif'],
+        sans: ['Schibsted Grotesk Variable', 'system-ui', 'sans-serif'],
       },
       colors: {
         background: "hsl(var(--background))",

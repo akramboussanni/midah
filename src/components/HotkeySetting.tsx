@@ -31,14 +31,14 @@ export const HotkeySetting: React.FC<HotkeySettingProps> = ({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <label className="text-sm font-medium text-gray-300">
-          {isGlobalSetting ? 'Stop All Sounds Hotkey' : 'Sound Hotkey'}
+        <label className="text-sm text-gray-300">
+          {isGlobalSetting ? 'Stop all sounds' : 'Sound Hotkey'}
         </label>
         {hotkey && (
           <button
             type="button"
             onClick={handleClearHotkey}
-            className="text-xs text-gray-400 hover:text-red-400"
+            className="text-sm text-gray-400 hover:text-red-400"
           >
             Clear
           </button>

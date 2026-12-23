@@ -44,7 +44,7 @@
   
   body {
     background: #0a0a0a;
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground text-sm;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
   
@@ -420,7 +420,11 @@
 }
 
 
-/* Shared controls: use these instead of styling fields and buttons one by one. */
+/* Shared controls: use these instead of styling fields and buttons one by one.
+   Text has three roles and two weights (normal, medium):
+     text-base medium  headings
+     text-sm           everything read or clicked; medium for buttons, tabs and names
+     text-xs           small details: durations, percentages, counts */
 @layer components {
   .panel {
     @apply rounded-lg border border-gray-800 bg-gray-900 p-5;
@@ -437,21 +441,6 @@
 
   .field[aria-invalid="true"] {
     @apply border-red-400;
-  }
-
-  /* WebKitGTK paints native selects light, whatever their colours. */
-  select.field {
-    -webkit-appearance: none;
-    appearance: none;
-    @apply truncate pr-9;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239ca3af' stroke-width='2'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.75rem center;
-  }
-
-  select.field option {
-    background: #0f1218;
-    color: #fff;
   }
 
   .btn {
@@ -473,6 +462,14 @@
 
   .btn-light:hover:not(:disabled) {
     @apply bg-gray-200;
+  }
+
+  .btn-danger {
+    @apply bg-red-600;
+  }
+
+  .btn-danger:hover {
+    @apply bg-red-700;
   }
 
   .error-text {

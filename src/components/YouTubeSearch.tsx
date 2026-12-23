@@ -87,7 +87,7 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
   if (!areAllDependenciesAvailable()) {
     return (
       <div className="panel max-w-2xl">
-        <h2 className="text-base font-semibold">Set up YouTube downloads</h2>
+        <h2 className="text-base font-medium">Set up YouTube downloads</h2>
         <p className="mt-1 text-sm text-gray-400">
           Midah needs {getMissingDependencies().join(' and ')} to download audio. They're saved in Midah's own folder.
         </p>
@@ -186,7 +186,7 @@ export const YouTubeSearch = ({ onSoundAdded }: YouTubeSearchProps) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/70" onClick={() => setShowHelp(false)} />
           <div role="dialog" aria-label="Downloads not working?" className="panel relative w-full max-w-md">
-            <h2 className="text-base font-semibold">Downloads not working?</h2>
+            <h2 className="text-base font-medium">Downloads not working?</h2>
             <p className="mt-2 text-sm text-gray-300">
               YouTube changes often, and yt-dlp, the downloader Midah uses, has to catch up. Updating it fixes most failures.
             </p>

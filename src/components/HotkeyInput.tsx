@@ -54,7 +54,7 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({ value, onChange }) => 
       onKeyDown={handleKeyDown}
       onFocus={e => e.target.select()}
       readOnly
-      className="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm w-full cursor-pointer"
+      className="field w-full cursor-pointer"
       placeholder="Press a key combination"
     />
   );

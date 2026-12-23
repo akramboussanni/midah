@@ -89,7 +89,7 @@ export const SoundCard = ({
                 {sound.display_name || sound.name}
               </h3>
               {sound.display_name && (
-                <p className="text-xs text-gray-500 truncate">
+                <p className="text-xs text-gray-400 truncate">
                   {sound.name}
                 </p>
               )}
@@ -146,7 +146,7 @@ export const SoundCard = ({
       {!isPlaying && duration > 0 && (
         <div className="flex items-center gap-1 mb-3 text-xs text-gray-400">
           <Clock className="h-3 w-3" />
-          <span className="tabular-nums">{formatTime(duration)}</span>
+          <span>{formatTime(duration)}</span>
         </div>
       )}
 
