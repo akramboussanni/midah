@@ -7,6 +7,23 @@ import { VideoInfo, SearchResult } from '../types';
 const errorMessage = (err: unknown, fallback: string): string =>
   typeof err === 'string' && err ? err : err instanceof Error ? err.message : fallback;
 
+const searchError = (err: unknown): string => {
+  const text = errorMessage(err, '');
+  if (/not found|not embeddable|video ID/i.test(text)) return "That video isn't available. Check the link.";
+  return "Couldn't reach YouTube. Check your connection and try again.";
+};
+
+const downloadError = (err: unknown): string => {
+  const text = errorMessage(err, '');
+  if (/private/i.test(text)) return 'This video is private.';
+  if (/confirm your age|age-restricted/i.test(text)) return 'This video is age-restricted.';
+  if (/not available in your country|not made this video available/i.test(text)) return "This video isn't available in your country.";
+  if (/video unavailable|has been removed/i.test(text)) return 'This video is no longer available.';
+  if (/403|forbidden/i.test(text)) return 'YouTube blocked the download. Try again in a few minutes.';
+  if (/resolve|timed out|network|connection/i.test(text)) return 'The connection dropped. Try again.';
+  return `Couldn't download this video${text ? `: ${text}` : '.'}`;
+};
+
 const isYouTubeUrl = (input: string): boolean => {
   return input.includes('youtube.com') || input.includes('youtu.be');
 };
@@ -20,6 +37,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
   const [downloadProgress, setDownloadProgress] = useState<Map<string, number>>(new Map());
   const [downloadStatus, setDownloadStatus] = useState<Map<string, string>>(new Map());
   const [completedDownloads, setCompletedDownloads] = useState<Set<string>>(new Set());
+  const [downloadErrors, setDownloadErrors] = useState<Map<string, string>>(new Map());
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -43,7 +61,6 @@ export const useYouTube = (onSoundAdded?: () => void) => {
       }
       
       if (status === 'error') {
-        setError(`Failed to download video ${video_id}`);
         setDownloadingVideos(prev => {
           const newSet = new Set(prev);
           newSet.delete(video_id);
@@ -85,7 +102,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
         setSearchQuery(query);
       }
     } catch (err) {
-      setError(errorMessage(err, 'Failed to search videos'));
+      setError(searchError(err));
       console.error('YouTube search error:', err);
     } finally {
       setIsSearching(false);
@@ -108,7 +125,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
       setSearchResults(prev => [...prev, ...result.videos]);
       setNextPageToken(result.next_page_token);
     } catch (err) {
-      setError(errorMessage(err, 'Failed to load more videos'));
+      setError(searchError(err));
       console.error('YouTube load more error:', err);
     } finally {
       setIsSearching(false);
@@ -139,7 +156,11 @@ export const useYouTube = (onSoundAdded?: () => void) => {
     setDownloadingVideos(prev => new Set(prev).add(videoId));
     setDownloadProgress(prev => new Map(prev).set(videoId, 0));
     setDownloadStatus(prev => new Map(prev).set(videoId, 'starting'));
-    setError(null);
+    setDownloadErrors(prev => {
+      const newMap = new Map(prev);
+      newMap.delete(videoId);
+      return newMap;
+    });
 
     try {
       const appDataDir = await invoke('get_app_data_dir');
@@ -169,7 +190,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
 
       console.log('Video downloaded successfully:', result);
     } catch (err) {
-      setError(errorMessage(err, 'Failed to download video'));
+      setDownloadErrors(prev => new Map(prev).set(videoId, downloadError(err)));
       console.error('Download error:', err);
       
       setDownloadingVideos(prev => {
@@ -227,6 +248,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
     downloadingVideos,
     downloadProgress,
     downloadStatus,
+    downloadErrors,
     completedDownloads,
     error,
     searchVideos,

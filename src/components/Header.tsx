@@ -1,4 +1,4 @@
-import { Music, Sparkles, Mic, Volume2, Minus, X, Maximize2, Minimize2, MessageCircle } from 'lucide-react';
+import { Music, Mic, Volume2, Minus, X, Maximize2, Minimize2, MessageCircle } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useState, useEffect } from 'react';
@@ -110,9 +110,8 @@ export const Header = ({
         <div className="flex items-center space-x-2">
           <div className="relative">
             <Music className="h-4 w-4 text-white" />
-            <Sparkles className="h-2 w-2 text-white absolute -top-0.5 -right-0.5 animate-pulse" />
           </div>
-          <span className="text-sm font-mono text-gray-300">Midah Soundboard</span>
+          <span className="text-sm text-gray-300">Midah Soundboard</span>
         </div>
         <div className="flex items-center space-x-2">
           <button
@@ -123,7 +122,7 @@ export const Header = ({
                 console.error('Failed to open Discord link:', error);
               }
             }}
-            className="px-2 py-0.5 text-xs font-mono bg-indigo-600 hover:bg-indigo-500 text-white rounded mr-1 flex items-center space-x-1"
+            className="px-2 py-0.5 text-xs text-gray-400 hover:text-white hover:bg-gray-700 rounded mr-1 flex items-center space-x-1"
             title="Join our Discord server"
           >
             <MessageCircle className="h-3 w-3" />
@@ -132,7 +131,7 @@ export const Header = ({
           {visible && update && (
             <button
               onClick={() => setShowDialog(true)}
-              className="px-2 py-0.5 text-xs font-mono bg-blue-700 hover:bg-blue-600 text-white rounded mr-1"
+              className="px-2 py-0.5 text-xs bg-blue-700 hover:bg-blue-600 text-white rounded mr-1"
               title={update.is_linux ? `New version v${update.version} available` : `Update to v${update.version}`}
             >
               {update.is_linux ? `New v${update.version}` : `Update v${update.version}`}
@@ -163,16 +162,15 @@ export const Header = ({
       </div>
 
 
-      <div className="container mx-auto px-6 py-4">
+      <div className="px-6 py-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
             <div className="relative">
               <Music className="h-8 w-8 text-white" />
-              <Sparkles className="h-4 w-4 text-white absolute -top-1 -right-1 animate-pulse" />
             </div>
             <div>
-              <h1 className="text-2xl font-bold gradient-text">midah</h1>
-              <p className="text-xs text-gray-400 font-mono">v{appVersion}</p>
+              <h1 className="text-xl font-semibold text-white">midah</h1>
+              <p className="text-xs text-gray-400">v{appVersion}</p>
             </div>
           </div>
           
@@ -187,9 +185,9 @@ export const Header = ({
                 step="0.01"
                 value={virtualVolume}
                 onChange={(e) => onVirtualVolumeChange(parseFloat(e.target.value))}
-                className="w-20 accent-white"
+                className="w-24"
               />
-              <span className="text-xs text-gray-400 font-mono w-8">
+              <span className="text-xs text-gray-400 w-8">
                 {Math.round(virtualVolume * 100)}%
               </span>
             </div>
@@ -204,9 +202,9 @@ export const Header = ({
                 step="0.01"
                 value={outputVolume}
                 onChange={(e) => onOutputVolumeChange(parseFloat(e.target.value))}
-                className="w-20 accent-white"
+                className="w-24"
               />
-              <span className="text-xs text-gray-400 font-mono w-8">
+              <span className="text-xs text-gray-400 w-8">
                 {Math.round(outputVolume * 100)}%
               </span>
             </div>
@@ -219,23 +217,23 @@ export const Header = ({
             <div className="absolute inset-0 bg-black/70" onClick={() => { setShowDialog(false); }} />
             <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-2xl w-full mx-4 p-4">
               <div className="flex items-center justify-between mb-2">
-                <h3 className="text-base font-mono font-semibold">Update v{update.version}</h3>
+                <h3 className="text-base font-semibold">Update v{update.version}</h3>
                 <button onClick={() => { setShowDialog(false); dismiss(); }} className="text-gray-400 hover:text-gray-200">
                   <X className="h-4 w-4" />
                 </button>
               </div>
               <div className="max-h-[50vh] overflow-y-auto p-3 rounded bg-gray-800/40 border border-gray-700">
-                <pre className="whitespace-pre-wrap break-words text-xs font-mono text-gray-200">{update.changelog}</pre>
+                <pre className="whitespace-pre-wrap break-words text-xs text-gray-200">{update.changelog}</pre>
               </div>
               {update.is_linux && (
                 <div className="mt-3 p-3 rounded bg-blue-900/20 border border-blue-800/30">
-                  <p className="text-xs text-blue-200 font-mono">
+                  <p className="text-xs text-blue-200">
                     Click "View Release" to see the latest version and download instructions. Autoinstaller is not available on Linux.
                   </p>
                 </div>
               )}
               <div className="flex items-center gap-2 mt-3 justify-end">
-                <button onClick={() => { setShowDialog(false); dismiss(); }} className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono">
+                <button onClick={() => { setShowDialog(false); dismiss(); }} className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded">
                   Later
                 </button>
                 {update.is_linux ? (
@@ -250,7 +248,7 @@ export const Header = ({
                         alert(`Failed to open GitHub release: ${e}`);
                       }
                     }}
-                    className="px-3 py-1 text-xs rounded font-mono text-white bg-blue-700 hover:bg-blue-600"
+                    className="px-3 py-1 text-xs rounded text-white bg-blue-700 hover:bg-blue-600"
                   >
                     View Release
                   </button>
@@ -267,7 +265,7 @@ export const Header = ({
                       }
                     }}
                     disabled={['downloading','launching','launched'].includes(progress?.status || '')}
-                    className={`px-3 py-1 text-xs rounded font-mono text-white ${
+                    className={`px-3 py-1 text-xs rounded text-white ${
                       ['downloading','launching','launched'].includes(progress?.status || '')
                         ? 'bg-blue-900 cursor-not-allowed'
                         : 'bg-blue-700 hover:bg-blue-600'

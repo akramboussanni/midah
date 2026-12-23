@@ -1,4 +1,3 @@
-import { Download, Clock, Eye, Calendar, User, Check } from 'lucide-react';
 import { VideoInfo } from '../types';
 
 interface VideoCardProps {
@@ -6,6 +5,7 @@ interface VideoCardProps {
   onDownload: (videoId: string, title: string) => Promise<void>;
   isDownloading: boolean;
   downloadProgress: number;
+  error?: string;
   isCompleted: boolean;
   onResetDownload: (videoId: string) => void;
 }
@@ -15,6 +15,7 @@ export const VideoCard = ({
   onDownload, 
   isDownloading, 
   downloadProgress, 
+  error,
   isCompleted,
   onResetDownload 
 }: VideoCardProps) => {
@@ -45,6 +46,8 @@ export const VideoCard = ({
     return count.toString();
   };
 
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
     const now = new Date();
@@ -53,9 +56,9 @@ export const VideoCard = ({
     if (diffInDays === 0) return 'Today';
     if (diffInDays === 1) return 'Yesterday';
     if (diffInDays < 7) return `${diffInDays} days ago`;
-    if (diffInDays < 30) return `${Math.floor(diffInDays / 7)} weeks ago`;
-    if (diffInDays < 365) return `${Math.floor(diffInDays / 30)} months ago`;
-    return `${Math.floor(diffInDays / 365)} years ago`;
+    if (diffInDays < 30) return plural(Math.floor(diffInDays / 7), 'week');
+    if (diffInDays < 365) return plural(Math.floor(diffInDays / 30), 'month');
+    return plural(Math.floor(diffInDays / 365), 'year');
   };
 
   const handleDownload = async () => {
@@ -66,118 +69,43 @@ export const VideoCard = ({
     }
   };
 
-  const getButtonContent = () => {
-    if (isCompleted) {
-      return (
-        <>
-          <Check className="w-4 h-4" />
-          <span>Download Complete</span>
-        </>
-      );
-    } else if (isDownloading) {
-      return (
-        <>
-          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-          <span>Downloading... {Math.round(downloadProgress)}%</span>
-        </>
-      );
-    } else {
-      return (
-        <>
-          <Download className="w-4 h-4" />
-          <span>Download Audio</span>
-        </>
-      );
-    }
-  };
+  const label = isCompleted
+    ? 'Added to sounds'
+    : isDownloading
+    ? `Downloading ${Math.round(downloadProgress)}%`
+    : error
+    ? 'Try again'
+    : 'Download';
 
-  const getButtonClassName = () => {
-    if (isCompleted) {
-      return 'bg-green-600 hover:bg-green-700 text-white hover:shadow-lg';
-    } else if (isDownloading) {
-      return 'bg-gray-800/50 text-gray-400 cursor-not-allowed';
-    } else {
-      return 'bg-gray-800/50 hover:bg-gray-700/50 text-gray-400 hover:text-white transition-colors duration-200';
-    }
-  };
+  // A pasted link has no view count, duration or real publish date.
+  const details = video.view_count
+    ? `${formatViewCount(video.view_count)} views · ${formatDate(video.published_at)}`
+    : null;
 
   return (
-    <div
-      className="border border-gray-800 rounded-lg overflow-hidden hover:border-gray-700 transition-all duration-200 group"
-      style={{ background: 'rgba(10, 13, 19, 0.98)' }}
-    >
-
-      <div className="relative aspect-video bg-gray-800 overflow-hidden">
-        <img
-          src={video.thumbnail}
-          alt={video.title}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-        />
-        
-
+    <div className="flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900/60">
+      <div className="relative aspect-video bg-gray-800">
+        <img src={video.thumbnail} alt="" className="h-full w-full object-cover" />
         {video.duration && (
-          <div className="absolute bottom-2 right-2 bg-black bg-opacity-80 text-white text-xs px-2 py-1 rounded">
-            <Clock className="inline w-3 h-3 mr-1" />
+          <span className="absolute bottom-2 right-2 rounded bg-black/80 px-1.5 py-0.5 text-xs text-white">
             {formatDuration(video.duration)}
-          </div>
+          </span>
         )}
       </div>
-
-
-      <div className="p-4 space-y-3">
-
-        <h3 className="font-medium text-white line-clamp-2 group-hover:text-gray-300 transition-colors duration-200 [&>*]:text-white [&>*]:no-underline">
-          {video.title}
-        </h3>
-
-
-        <div className="space-y-2 text-sm text-gray-400 [&>*]:text-gray-400 [&>*]:no-underline">
-          <div className="flex items-center">
-            <User className="w-4 h-4 mr-2" />
-            <span className="truncate">{video.channel_title}</span>
-          </div>
-          
-          <div className="flex items-center justify-between">
-            <div className="flex items-center">
-              <Calendar className="w-4 h-4 mr-2" />
-              <span>{formatDate(video.published_at)}</span>
-            </div>
-            
-            {video.view_count && (
-              <div className="flex items-center">
-                <Eye className="w-4 h-4 mr-1" />
-                <span>{formatViewCount(video.view_count)}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-
-        <p className="text-xs text-gray-500 line-clamp-2 [&>*]:text-gray-500 [&>*]:no-underline">
-          {video.description}
-        </p>
-
-
-        <div className="pt-2">
-          <button
-            onClick={handleDownload}
-            disabled={isDownloading}
-            className={`w-full flex items-center justify-center space-x-2 py-2 px-4 rounded-md transition-all duration-200 ${getButtonClassName()}`}
-          >
-            {getButtonContent()}
-          </button>
-          
-
+      <div className="flex flex-1 flex-col p-3">
+        <h3 className="text-sm font-medium text-white line-clamp-2" title={video.title}>{video.title}</h3>
+        <p className="mt-1 truncate text-xs text-gray-400">{video.channel_title}</p>
+        {details && <p className="text-xs text-gray-400">{details}</p>}
+        <div className="mt-auto pt-3">
+          {error && <p role="alert" className="error-text mb-2 break-words">{error}</p>}
+          <button onClick={handleDownload} disabled={isDownloading} className="btn w-full">{label}</button>
           {isDownloading && (
-            <div className="mt-2 bg-gray-700 rounded-full h-1">
-              <div
-                className="bg-gray-500 h-1 rounded-full transition-all duration-300"
-                style={{ width: `${downloadProgress}%` }}
-              />
+            <div className="mt-2 h-1 overflow-hidden rounded bg-gray-700">
+              <div className="h-full bg-white transition-all" style={{ width: `${downloadProgress}%` }} />
             </div>
           )}
         </div>
       </div>
     </div>
   );
-}; 
+};

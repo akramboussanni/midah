@@ -82,11 +82,11 @@ export const SoundListItem = ({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <div className="flex flex-col min-w-0">
-                <h3 className="font-medium text-sm truncate font-mono text-white">
+                <h3 className="font-medium text-sm truncate text-white">
                   {displayName}
                 </h3>
                 {sound.display_name && (
-                  <p className="text-xs text-gray-500 truncate font-mono">
+                  <p className="text-xs text-gray-500 truncate">
                     {sound.name}
                   </p>
                 )}
@@ -104,7 +104,7 @@ export const SoundListItem = ({
 
           {!isPlaying && (
             <div className="min-w-0 hidden md:block w-32">
-              <span className="text-xs text-gray-400 font-mono truncate block max-w-full" title={categories}>
+              <span className="text-xs text-gray-400 truncate block max-w-full" title={categories}>
                 {categories}
               </span>
             </div>
@@ -115,7 +115,7 @@ export const SoundListItem = ({
               {duration > 0 && (
                 <div className="flex items-center gap-1 text-xs text-gray-400">
                   <Clock className="h-3 w-3" />
-                  <span className="font-mono">{formatTime(duration)}</span>
+                  <span className="tabular-nums">{formatTime(duration)}</span>
                 </div>
               )}
             </div>
@@ -123,7 +123,7 @@ export const SoundListItem = ({
 
           <div className="min-w-0 hidden md:block w-24">
             {!isPlaying && sound.hotkey && (
-              <span className="bg-gray-800 px-2 py-1 rounded text-xs font-mono border border-gray-700 text-gray-400">
+              <span className="bg-gray-800 px-2 py-1 rounded text-xs border border-gray-700 text-gray-400">
                 {hotkeyToString(sound.hotkey)}
               </span>
             )}

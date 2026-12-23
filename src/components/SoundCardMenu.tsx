@@ -148,7 +148,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
     <div ref={menuRef} style={style} className="bg-gray-900 border border-gray-700 rounded-lg shadow-lg">
       <div className="py-1 space-y-1">
 
-        <div className="px-4 py-2 text-xs text-gray-400 font-mono flex items-center gap-2">
+        <div className="px-4 py-2 text-xs text-gray-400 flex items-center gap-2">
           <span>ID:</span>
           <input
             type="text"
@@ -163,7 +163,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         {/* Volume Slider - At the top */}
         {onVolumeChange && (
           <div className="px-4 py-2 border-t border-gray-800">
-            <div className="text-xs text-gray-400 font-mono mb-2">Volume</div>
+            <div className="text-xs text-gray-400 mb-2">Volume</div>
             <VolumeSlider
               value={sound.volume}
               onChange={(v) => onVolumeChange(sound.id, v)}
@@ -172,7 +172,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         )}
 
         {duration > 0 && (
-          <div className="px-4 py-2 text-xs text-gray-400 font-mono flex items-center gap-2">
+          <div className="px-4 py-2 text-xs text-gray-400 flex items-center gap-2">
             <Clock className="h-3 w-3" />
             <span>Duration: {formatTime(duration)}</span>
           </div>
@@ -187,7 +187,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         >
           <span>Set Hotkey</span>
           {sound.hotkey && (
-            <span className="ml-auto text-xs text-gray-400 font-mono">{hotkeyToString(sound.hotkey)}</span>
+            <span className="ml-auto text-xs text-gray-400">{hotkeyToString(sound.hotkey)}</span>
           )}
         </button>
 
@@ -199,7 +199,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         >
           <span>Set Display Name</span>
           {sound.display_name && (
-            <span className="ml-auto text-xs text-gray-400 font-mono">
+            <span className="ml-auto text-xs text-gray-400">
               {sound.display_name}
             </span>
           )}
@@ -228,7 +228,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                 )}
                 <Tag className="h-4 w-4 text-gray-400" />
                 <span>Category</span>
-                <span className="ml-auto text-xs text-gray-400 font-mono truncate max-w-[9rem]">
+                <span className="ml-auto text-xs text-gray-400 truncate max-w-[9rem]">
                   {currentDisplay}
                 </span>
               </button>
@@ -253,7 +253,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                       }}
                       className="accent-blue-600"
                     />
-                    <span className="font-mono truncate">{category}</span>
+                    <span className="truncate">{category}</span>
                   </label>
                 );
               })}
@@ -271,7 +271,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                 value={newCategoryName}
                 onChange={(e) => setNewCategoryName(e.target.value)}
                 placeholder="Category name"
-                className="w-full px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded font-mono text-white placeholder-gray-400"
+                className="w-full px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded text-white placeholder-gray-400"
                 onKeyPress={(e) => {
                   if (e.key === 'Enter' && newCategoryName.trim()) {
                     const current = sound.categories || (sound.category ? [sound.category] : []);
@@ -322,7 +322,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
           <Clock className="h-4 w-4" />
           <span>Set Start Position</span>
           {sound.startPosition && (
-            <span className="ml-auto text-xs text-gray-400 font-mono">
+            <span className="ml-auto text-xs text-gray-400">
               {formatTime(sound.startPosition)}
             </span>
           )}
@@ -357,7 +357,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
         <div className="fixed inset-0 z-[2000] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/60" onClick={(e) => { e.stopPropagation(); setShowRemoveDialog(false); }} />
           <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-sm w-full mx-4 p-4 space-y-3">
-            <div className="text-sm text-gray-200 font-mono">Remove "{sound.name}"?</div>
+            <div className="text-sm text-gray-200">Remove "{sound.name}"?</div>
             <div className="space-y-2">
               <button
                 onClick={async (e) => { e.stopPropagation(); console.log('[SoundCardMenu] Confirm remove (keep file)', { id: sound.id }); await onRemove(sound.id, false); setShowRemoveDialog(false); onClose(); }}
@@ -392,7 +392,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
       {showDisplayNameInput && (
         <div className="space-y-3 p-3 rounded bg-gray-800/30 border border-gray-700/30">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium font-mono text-gray-300">Display Name</label>
+            <label className="text-xs font-medium text-gray-300">Display Name</label>
             <button
               onClick={() => setShowDisplayNameInput(false)}
               className="text-xs text-gray-400 hover:text-gray-300"
@@ -407,7 +407,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Enter display name (leave empty to use filename)"
-              className="w-full px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded font-mono text-white placeholder-gray-400"
+              className="w-full px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded text-white placeholder-gray-400"
               onKeyPress={(e) => {
                 if (e.key === 'Enter') {
                   const finalName = displayName.trim() || null;
@@ -424,7 +424,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   onSetDisplayName(sound.id, finalName);
                   setShowDisplayNameInput(false);
                 }}
-                className="flex-1 px-2 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded font-mono"
+                className="flex-1 px-2 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded"
               >
                 Save
               </button>
@@ -433,7 +433,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   setDisplayName(sound.display_name || '');
                   setShowDisplayNameInput(false);
                 }}
-                className="flex-1 px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
+                className="flex-1 px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded"
               >
                 Cancel
               </button>
@@ -446,7 +446,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
       {showStartPositionInput && (
         <div className="space-y-3 p-3 rounded bg-gray-800/30 border border-gray-700/30">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium font-mono text-gray-300">Start Position</label>
+            <label className="text-xs font-medium text-gray-300">Start Position</label>
             <button
               onClick={() => setShowStartPositionInput(false)}
               className="text-xs text-gray-400 hover:text-gray-300"
@@ -460,7 +460,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs text-gray-400">
                   <span>0:00</span>
-                  <span className="font-mono">{formatTime(startPosition)}</span>
+                  <span className="tabular-nums">{formatTime(startPosition)}</span>
                   <span>{formatTime(duration)}</span>
                 </div>
                 <input
@@ -484,17 +484,17 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                     const value = parseFloat(e.target.value) || 0;
                     setStartPosition(Math.min(value, duration));
                   }}
-                  className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded font-mono"
+                  className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded"
                   placeholder="0.0"
                 />
-                <span className="text-xs text-gray-400 font-mono">sec</span>
+                <span className="text-xs text-gray-400">sec</span>
                 <button
                   onClick={() => {
                     onSetStartPosition(sound.id, startPosition);
                     setShowStartPositionInput(false);
                     onClose();
                   }}
-                  className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded font-mono"
+                  className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded"
                 >
                   Set
                 </button>
@@ -511,17 +511,17 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
                   const value = parseFloat(e.target.value) || 0;
                   setStartPosition(Math.max(0, value));
                 }}
-                className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded font-mono"
+                className="flex-1 px-2 py-1 text-xs bg-gray-700 border border-gray-600 rounded"
                 placeholder="0.0"
               />
-              <span className="text-xs text-gray-400 font-mono">sec</span>
+              <span className="text-xs text-gray-400">sec</span>
               <button
                 onClick={() => {
                   onSetStartPosition(sound.id, startPosition);
                   setShowStartPositionInput(false);
                   onClose();
                 }}
-                className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded font-mono"
+                className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded"
               >
                 Set
               </button>

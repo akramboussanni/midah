@@ -32,7 +32,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
     <div className="w-64 border-r border-gray-800 h-full overflow-y-auto" style={{ background: '#0a0d13' }}>
       <div className="p-4">
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-mono text-white flex items-center space-x-2">
+          <h3 className="text-lg text-white flex items-center space-x-2">
             <Layers className="h-5 w-5" />
             <span>Categories</span>
           </h3>
@@ -55,7 +55,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
               value={newCategoryName}
               onChange={(e) => setNewCategoryName(e.target.value)}
               placeholder="Category name..."
-              className="w-full px-3 py-2 text-sm bg-gray-700 border border-gray-600 rounded font-mono text-white placeholder-gray-400 mb-2"
+              className="w-full px-3 py-2 text-sm bg-gray-700 border border-gray-600 rounded text-white placeholder-gray-400 mb-2"
               onKeyPress={(e) => {
                 if (e.key === 'Enter' && newCategoryName.trim()) {
                   onCreateCategory(newCategoryName.trim());
@@ -109,7 +109,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                   ) : (
                     <Folder className="h-4 w-4 flex-shrink-0" />
                   )}
-                  <span className="font-mono text-sm truncate min-w-0 flex-1" title={category === 'All' ? 'All Sounds' : category || 'Uncategorized'}>
+                  <span className="text-sm truncate min-w-0 flex-1" title={category === 'All' ? 'All Sounds' : category || 'Uncategorized'}>
                     {category === 'All' ? 'All Sounds' : category || 'Uncategorized'}
                   </span>
                 </button>
@@ -153,7 +153,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                   ) : (
                     <Folder className="h-4 w-4 flex-shrink-0" />
                   )}
-                  <span className="font-mono text-sm truncate min-w-0 flex-1" title={category}>
+                  <span className="text-sm truncate min-w-0 flex-1" title={category}>
                     {category}
                   </span>
                 </button>
@@ -185,7 +185,7 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
         <div className="fixed inset-0 z-[2000] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/60" onClick={() => setConfirmDeleteFor(null)} />
           <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-sm w-full mx-4 p-4 space-y-3">
-            <div className="text-sm text-gray-200 font-mono">Delete category "{confirmDeleteFor}"?</div>
+            <div className="text-sm text-gray-200">Delete category "{confirmDeleteFor}"?</div>
             <div className="space-y-2">
               <button
                 onClick={async () => { if (onDeleteCategory && confirmDeleteFor) { await onDeleteCategory(confirmDeleteFor); } setConfirmDeleteFor(null); }}

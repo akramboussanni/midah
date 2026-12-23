@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Search, Plus, Code, Music, StopCircle, X, ListMusic, ChevronDown, ChevronRight } from 'lucide-react';
+import { Search, Plus, StopCircle, X, ListMusic } from 'lucide-react';
 import { TabType, Hotkey } from './types';
 import { useAudio } from './hooks/useAudio';
 import { useSounds } from './hooks/useSounds';
@@ -33,7 +33,7 @@ function App() {
   const [settingsTab, setSettingsTab] = useState<'devices' | 'general' | 'hotkeys'>('devices');
   const [showHelpDialog, setShowHelpDialog] = useState(false);
   const [isPlayingDrawerOpen, setIsPlayingDrawerOpen] = useState(false);
-  const [openOutputSettings, setOpenOutputSettings] = useState(false);
+  const [ytDlpUpdate, setYtDlpUpdate] = useState<{ busy: boolean; error?: boolean; text?: string }>({ busy: false });
   const { view: currentView, updateView: setCurrentView, isLoading: viewLoading } = useViewPreference();
 
   const {
@@ -250,7 +250,7 @@ function App() {
             <div></div>
             <div></div>
           </div>
-          <p className="text-gray-400 font-mono text-sm">Initializing soundboard...</p>
+          <p className="text-gray-400 text-sm">Initializing soundboard...</p>
         </div>
       </div>
     );
@@ -324,19 +324,18 @@ function App() {
                 <div className="flex items-center justify-between mb-6">
                   <div className="flex items-center space-x-4 flex-1 max-w-md">
                     <div className="relative flex-1">
-                      <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400 pointer-events-none z-10" />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-500 pointer-events-none z-10" />
                       <input
                         type="text"
                         placeholder="Search sounds..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-12 pr-12 bg-[#090b10] text-white border border-gray-700 focus:border-gray-500 focus:ring-gray-500 placeholder-gray-500 rounded-lg py-3 transition-colors duration-200"
-                        style={{ lineHeight: '1.5', minHeight: '48px' }}
+                        className="field w-full pl-9 pr-9"
                       />
                       {searchQuery && (
                         <button
                           onClick={() => setSearchQuery('')}
-                          className="absolute right-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400 hover:text-gray-300 transition-colors duration-200 z-10"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition-colors duration-200 z-10"
                           title="Clear search"
                         >
                           <X className="h-4 w-4" />
@@ -348,7 +347,7 @@ function App() {
                     {micStatus && !micStatus.active && (
                       <button
                         onClick={() => setShowHelpDialog(true)}
-                        className="text-xs text-gray-400 hover:text-gray-200 font-mono mr-3"
+                        className="text-xs text-gray-400 hover:text-gray-200 mr-3"
                       >Nobody can hear me!</button>
                     )}
                     <ViewToggle view={currentView} onViewChange={setCurrentView} isLoading={viewLoading} />
@@ -439,16 +438,10 @@ function App() {
 
               {filteredSounds.length === 0 && (
                 <div className="text-center py-16">
-                  <div className="relative inline-block mb-6">
-                    <Music className="h-16 w-16 text-gray-400 mx-auto" />
-                    <Code className="h-6 w-6 text-white absolute -top-2 -right-2" />
-                  </div>
-                  <h3 className="text-lg font-medium text-gray-400 mb-2 font-mono">
-                    No sounds found
-                  </h3>
-                  <p className="text-gray-400 text-sm">
-                    Import some audio files to get started
-                  </p>
+                  <p className="text-sm text-gray-200">{sounds.length === 0 ? 'No sounds yet' : 'No sounds match'}</p>
+                  {sounds.length === 0 && (
+                    <p className="mt-1 text-sm text-gray-400">Import an audio file, or add one from YouTube.</p>
+                  )}
                 </div>
               )}
                     </div>
@@ -459,8 +452,8 @@ function App() {
           )}
 
           {activeTab === 'youtube' && (
-            <div className="container mx-auto px-6 py-8">
-              <div className="space-y-8 fade-in">
+            <div className="w-full max-w-7xl px-6 py-6">
+              <div>
                 <YouTubeSearch onSoundAdded={loadSounds} />
               </div>
             </div>
@@ -471,13 +464,13 @@ function App() {
               <div className="absolute inset-0 bg-black/70" onClick={() => setShowHelpDialog(false)}></div>
               <div className="relative bg-gray-900 border border-gray-800 rounded-lg shadow-xl max-w-lg w-full mx-4 p-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-mono font-semibold">Play sounds through your mic</h3>
+                  <h3 className="text-base font-semibold">Play sounds through your mic</h3>
                   <button onClick={() => setShowHelpDialog(false)} className="text-gray-400 hover:text-gray-200">
                     <X className="h-5 w-5" />
                   </button>
                 </div>
-                <p className="text-sm text-gray-300 font-mono">Sounds aren't reaching a microphone yet.</p>
-                <ol className="list-decimal list-inside text-sm text-gray-300 font-mono space-y-1">
+                <p className="text-sm text-gray-300">Sounds aren't reaching a microphone yet.</p>
+                <ol className="list-decimal list-inside text-sm text-gray-300 space-y-1">
                   <li>Go to Settings → Devices.</li>
                   <li>Under Microphone, pick the mic you talk into.</li>
                   <li>Press the button below it.</li>
@@ -485,11 +478,11 @@ function App() {
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     onClick={() => setShowHelpDialog(false)}
-                    className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
+                    className="btn"
                   >Close</button>
                   <button
                     onClick={async () => { setShowHelpDialog(false); setActiveTab('settings'); setSettingsTab('devices'); }}
-                    className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded font-mono"
+                    className="btn btn-light"
                   >Open Settings</button>
                 </div>
               </div>
@@ -499,33 +492,27 @@ function App() {
           
 
           {activeTab === 'settings' && (
-            <div className="container mx-auto px-6 py-8 pb-16">
-              <div className="space-y-8 max-w-2xl fade-in">
-              <div className="flex space-x-4 mb-6">
-                <button onClick={() => setSettingsTab('devices')} className={`px-4 py-2 rounded font-mono text-sm ${settingsTab === 'devices' ? 'bg-gray-700 text-white' : 'bg-gray-800 text-gray-300'}`}>Devices</button>
-                <button onClick={() => setSettingsTab('general')} className={`px-4 py-2 rounded font-mono text-sm ${settingsTab === 'general' ? 'bg-gray-700 text-white' : 'bg-gray-800 text-gray-300'}`}>General</button>
+            <div className="w-full px-6 py-6">
+              <div className="space-y-4 max-w-2xl">
+              <div className="flex gap-2">
+                <button onClick={() => setSettingsTab('devices')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'devices' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>Devices</button>
+                <button onClick={() => setSettingsTab('general')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'general' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>General</button>
                 <button onClick={() => {
                   setSettingsTab('hotkeys');
                   reloadHotkeyBindings();
-                }} className={`px-4 py-2 rounded font-mono text-sm ${settingsTab === 'hotkeys' ? 'bg-gray-700 text-white' : 'bg-gray-800 text-gray-300'}`}>Hotkeys</button>
+                }} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'hotkeys' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>Hotkeys</button>
               </div>
               {settingsTab === 'devices' && (
                 <>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-mono font-semibold">Output Device</h3>
-                      <button onClick={() => setOpenOutputSettings(v => !v)} className="p-1 rounded hover:bg-gray-800">
-                        {openOutputSettings ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
-                      </button>
-                    </div>
-                    {openOutputSettings && (
+                  <div className="panel">
+                    <h3 className="text-base font-semibold">Output</h3>
                       <div className="space-y-4 mt-4">
                         <div className="flex items-center justify-between py-2">
-                          <span className="font-mono text-sm text-gray-300">Select Output Device</span>
+                          <span className="text-sm text-gray-300">Play sounds on</span>
                           <select
                             value={selectedOutputDevice}
                             onChange={e => handleOutputDeviceChange(e.target.value)}
-                            className="rounded border-gray-600 bg-gray-700 text-white px-2 py-1"
+                            className="field w-72"
                           >
                             {getOutputDevices().map(device => (
                               <option key={device.name} value={device.name}>{device.name}</option>
@@ -533,7 +520,7 @@ function App() {
                           </select>
                         </div>
                         <div className="py-2">
-                          <label className="block font-mono text-sm text-gray-300 mb-1">Output Volume</label>
+                          <label className="block text-sm text-gray-300 mb-1">Volume</label>
                           <div className="flex items-center gap-2">
                             <input
                               type="range"
@@ -542,14 +529,12 @@ function App() {
                               step={0.01}
                               value={outputVolume}
                               onChange={e => handleOutputVolumeChange(parseFloat(e.target.value))}
-                              className="w-full accent-white h-2 rounded-lg appearance-none bg-white/20 focus:outline-none focus:ring-2 focus:ring-gray-500"
-                              style={{ accentColor: 'white' }}
+                              className="w-full"
                             />
-                            <span className="font-mono text-xs text-gray-100 min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
+                            <span className="text-xs text-gray-100 min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
                           </div>
                         </div>
                       </div>
-                    )}
                   </div>
                   <MicSettings
                     status={micStatus}
@@ -564,8 +549,8 @@ function App() {
               )}
               {settingsTab === 'general' && (
                 <>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800 space-y-4">
-                    <h3 className="text-lg font-mono font-semibold mb-2">General Settings</h3>
+                  <div className="panel space-y-4">
+                    <h3 className="text-base font-semibold">General Settings</h3>
                     <div className="flex flex-col gap-3">
                       <label className="flex items-center space-x-2">
                         <input
@@ -574,7 +559,7 @@ function App() {
                           onChange={e => handleConcurrentAudioChange(e.target.checked)}
                         className="rounded border-gray-600 bg-gray-700 text-gray-300 focus:ring-gray-500"
                         />
-                        <span className="text-gray-300 text-sm font-mono">Allow concurrent audio (multiple sounds at once)</span>
+                        <span className="text-gray-300 text-sm">Allow concurrent audio (multiple sounds at once)</span>
                       </label>
                       <label className="flex items-center space-x-2">
                         <input
@@ -583,15 +568,16 @@ function App() {
                           onChange={e => handleShowAllOutputDevicesChange(e.target.checked)}
                         className="rounded border-gray-600 bg-gray-700 text-gray-300 focus:ring-gray-500"
                         />
-                        <span className="text-gray-300 text-sm font-mono">Show all output devices</span>
+                        <span className="text-gray-300 text-sm">Show all output devices</span>
                       </label>
                     </div>
                   </div>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800 space-y-4">
-                    <h3 className="text-lg font-mono font-semibold mb-2">Debug</h3>
+                  <div className="panel space-y-4">
+                    <h3 className="text-base font-semibold">Debug</h3>
+                    <div className="flex flex-wrap gap-2">
                     <button
                       onClick={debugAudioStatus}
-                      className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
+                      className="btn"
                     >
                       Debug Audio Status
                     </button>
@@ -603,39 +589,43 @@ function App() {
                           console.error('Failed to test hotkey:', error);
                         }
                       }}
-                      className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
+                      className="btn"
                     >
                       Test Hotkey (Ctrl+1)
                     </button>
                     <button
                       onClick={async () => {
                         try {
-                          const result = await invoke('update_yt_dlp');
-                          console.log('yt-dlp update result:', result);
-                          alert('yt-dlp updated successfully!');
+                          setYtDlpUpdate({ busy: true });
+                          await invoke('update_yt_dlp');
+                          setYtDlpUpdate({ busy: false, text: 'yt-dlp is up to date.' });
                         } catch (error) {
                           console.error('Failed to update yt-dlp:', error);
-                          alert(`Failed to update yt-dlp: ${error}`);
+                          setYtDlpUpdate({ busy: false, error: true, text: String(error) });
                         }
                       }}
-                      className="px-3 py-1 text-xs bg-gray-700 hover:bg-gray-600 text-white rounded font-mono"
+                      className="btn"
                     >
-                      Update yt-dlp
+                      {ytDlpUpdate.busy ? 'Updating…' : 'Update yt-dlp'}
                     </button>
+                    </div>
+                    {ytDlpUpdate.text && (
+                      <p role="status" className={ytDlpUpdate.error ? 'error-text' : 'text-sm text-gray-400'}>{ytDlpUpdate.text}</p>
+                    )}
                   </div>
                 </>
               )}
               {settingsTab === 'hotkeys' && (
                 <>
-                  <div className="bg-gray-900/60 rounded-lg p-6 border border-gray-800 space-y-4 mb-8">
-                    <h3 className="text-lg font-mono font-semibold mb-2">Hotkeys</h3>
+                  <div className="panel space-y-4 mb-8">
+                    <h3 className="text-base font-semibold">Hotkeys</h3>
                     {hotkeysError && (
-                      <div className="text-red-400 text-sm font-mono">
+                      <div className="text-red-400 text-sm">
                         Error: {hotkeysError}
                       </div>
                     )}
                     {hotkeysLoading && (
-                      <div className="text-gray-400 text-sm font-mono">
+                      <div className="text-gray-400 text-sm">
                         Loading hotkeys...
                       </div>
                     )}
@@ -653,11 +643,11 @@ function App() {
                       />
                     </div>
                     <div className="mt-6">
-                      <h4 className="font-mono text-base font-semibold mb-2">Sound Hotkeys</h4>
+                      <h4 className="text-base font-semibold mb-2">Sound Hotkeys</h4>
                       <div className="divide-y divide-gray-800">
                         {sounds.map(sound => (
                           <div key={sound.id} className="flex items-center py-2 gap-3">
-                            <span className="flex-1 truncate font-mono text-xs text-gray-400">{sound.name}</span>
+                            <span className="flex-1 truncate text-xs text-gray-400">{sound.name}</span>
                             <div style={{ minWidth: 0, flexShrink: 0 }}>
                               <HotkeyInput
                                 value={typeof sound.hotkey === 'string' ? undefined : sound.hotkey}

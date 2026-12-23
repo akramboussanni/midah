@@ -60,7 +60,7 @@ export const VoiceIsolation = ({ onUpdateEffect, busy }: Props) => {
   return (
     <div className="py-2 border-t border-gray-800 pt-4">
       <div className="flex items-center justify-between gap-3">
-        <span className="font-mono text-sm text-gray-300">Remove other voices</span>
+        <span className="text-sm text-gray-300">Remove other voices</span>
         <button
           role="switch"
           aria-checked={status.enabled}
@@ -72,7 +72,7 @@ export const VoiceIsolation = ({ onUpdateEffect, busy }: Props) => {
         </button>
       </div>
       {text && (
-        <p className={`font-mono text-xs mt-2 ${status.state === 'error' ? 'text-red-400' : 'text-gray-400'}`}>{text}</p>
+        <p className={`text-xs mt-2 ${status.state === 'error' ? 'text-red-400' : 'text-gray-400'}`}>{text}</p>
       )}
       {status.enabled && status.state === 'downloading' && (
         <div className="h-1 mt-2 rounded bg-gray-700 overflow-hidden">
@@ -83,7 +83,7 @@ export const VoiceIsolation = ({ onUpdateEffect, busy }: Props) => {
         <button
           disabled={busy}
           onClick={onUpdateEffect}
-          className="mt-2 px-3 py-1.5 text-xs bg-white hover:bg-gray-200 disabled:opacity-50 text-black rounded font-mono"
+          className="btn btn-light mt-2"
         >{busy ? 'Updating…' : 'Update'}</button>
       )}
       {status.enabled && (status.state === 'on' || status.state === 'learning') && (
@@ -91,10 +91,10 @@ export const VoiceIsolation = ({ onUpdateEffect, busy }: Props) => {
           {status.state === 'on' && (
             <button
               onClick={() => invoke('relearn_voice').catch(() => {})}
-              className="mt-2 text-xs font-mono text-gray-400 hover:text-gray-200 underline underline-offset-2"
+              className="mt-2 text-xs text-gray-400 hover:text-gray-200 underline underline-offset-2"
             >Learn my voice again</button>
           )}
-          <p className="font-mono text-xs text-gray-500 mt-2">Turn off noise suppression in Discord, or it muffles your sounds.</p>
+          <p className="text-xs text-gray-500 mt-2">Turn off noise suppression in Discord, or it muffles your sounds.</p>
         </>
       )}
     </div>

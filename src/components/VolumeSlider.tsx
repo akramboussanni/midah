@@ -43,7 +43,7 @@ export const VolumeSlider: React.FC<VolumeSliderProps> = ({ value, onChange, onD
         className="flex-1 h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer slider min-w-0"
         style={{ pointerEvents: 'auto' }}
       />
-      <span className="text-xs text-gray-400 font-mono w-8 flex-shrink-0">
+      <span className="text-xs text-gray-400 w-8 flex-shrink-0">
         {Math.round(value * 100)}%
       </span>
     </div>

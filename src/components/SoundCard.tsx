@@ -85,11 +85,11 @@ export const SoundCard = ({
 
           <div className="flex items-center gap-2 flex-1 min-w-0">
             <div className="flex flex-col min-w-0">
-              <h3 className="font-medium text-sm truncate font-mono">
+              <h3 className="font-medium text-sm truncate">
                 {sound.display_name || sound.name}
               </h3>
               {sound.display_name && (
-                <p className="text-xs text-gray-500 truncate font-mono">
+                <p className="text-xs text-gray-500 truncate">
                   {sound.name}
                 </p>
               )}
@@ -146,7 +146,7 @@ export const SoundCard = ({
       {!isPlaying && duration > 0 && (
         <div className="flex items-center gap-1 mb-3 text-xs text-gray-400">
           <Clock className="h-3 w-3" />
-          <span className="font-mono">{formatTime(duration)}</span>
+          <span className="tabular-nums">{formatTime(duration)}</span>
         </div>
       )}
 
@@ -158,7 +158,7 @@ export const SoundCard = ({
         />
         {sound.hotkey && (
           <div className="flex items-center justify-end">
-            <span className="bg-gray-800 px-2 py-1 rounded text-xs font-mono border border-gray-700 text-gray-400">
+            <span className="bg-gray-800 px-2 py-1 rounded text-xs border border-gray-700 text-gray-400">
               {hotkeyToString(sound.hotkey)}
             </span>
           </div>
