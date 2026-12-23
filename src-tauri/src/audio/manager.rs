@@ -31,8 +31,11 @@ impl AudioManager {
 
         if let Some(default_device) = manager.host.default_output_device() {
             let device_name = default_device.name().unwrap_or_default();
-            manager.set_output_device(&device_name)?;
-            info!("Set default output device: {}", device_name);
+            // ALSA can name a default it doesn't list; open without it rather than not at all.
+            match manager.set_output_device(&device_name) {
+                Ok(()) => info!("Set default output device: {}", device_name),
+                Err(e) => warn!("Default output device {} is unavailable: {}", device_name, e),
+            }
         } else {
             warn!("No default output device found");
         }
