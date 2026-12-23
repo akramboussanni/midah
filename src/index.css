@@ -298,15 +298,7 @@
      text-sm           everything read or clicked; medium for buttons, tabs and names
      text-xs           small details: durations, percentages, counts */
 @layer components {
-  /* Settings: plain groups split by a line. Boxes are for sounds and things that float. */
-  .section {
-    @apply border-b border-line py-6;
-  }
-
-  .section:last-child {
-    @apply border-b-0;
-  }
-
+  /* Things that float: menus, dialogs, tooltips. */
   .popup {
     @apply rounded-lg border border-line bg-raised shadow-xl;
   }

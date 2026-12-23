@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Search, Plus, StopCircle, X, ListMusic } from 'lucide-react';
+import { Search, Plus, StopCircle, X, ListMusic, Headphones, Keyboard, SlidersHorizontal } from 'lucide-react';
 import { TabType, Hotkey } from './types';
 import { useAudio } from './hooks/useAudio';
 import { useSounds } from './hooks/useSounds';
@@ -15,7 +15,7 @@ import { YouTubeSearch } from './components/YouTubeSearch';
 import { invoke } from '@tauri-apps/api/core';
 import { DependencyProvider } from './contexts/DependencyContext';
 import { HotkeyInput } from './components/HotkeyInput';
-import { HotkeySetting } from './components/HotkeySetting';
+import { Group, Row, Switch, VolumeRow } from './components/Settings';
 import { listen } from '@tauri-apps/api/event';
 import { PlayingDrawer } from './components/PlayingDrawer';
 import { MicSettings } from './components/MicSettings';
@@ -470,163 +470,133 @@ function App() {
           
 
           {activeTab === 'settings' && (
-            <div className="w-full self-start px-6 pt-6 pb-12">
-              <div className="max-w-2xl">
-              <div className="flex gap-2">
-                <button onClick={() => setSettingsTab('devices')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'devices' ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}>Devices</button>
-                <button onClick={() => setSettingsTab('general')} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'general' ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}>General</button>
-                <button onClick={() => {
-                  setSettingsTab('hotkeys');
-                  reloadHotkeyBindings();
-                }} className={`px-3 py-1.5 rounded-md text-sm ${settingsTab === 'hotkeys' ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}>Hotkeys</button>
-              </div>
-              {settingsTab === 'devices' && (
-                <>
-                  <div className="section">
-                    <h3 className="text-base font-medium">Output</h3>
-                      <div className="space-y-4 mt-4">
-                        <div className="flex items-center justify-between py-2">
-                          <span className="text-sm text-fg">Play sounds on</span>
+            <div className="flex w-full">
+              <nav aria-label="Settings" className="w-64 flex-shrink-0 space-y-1 overflow-y-auto border-r border-line p-4">
+                {([['devices', 'Devices', Headphones], ['hotkeys', 'Hotkeys', Keyboard], ['general', 'General', SlidersHorizontal]] as const).map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      setSettingsTab(id);
+                      if (id === 'hotkeys') reloadHotkeyBindings();
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-lg p-2 text-left text-sm ${settingsTab === id ? 'bg-control text-fg' : 'text-dim hover:text-fg'}`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {label}
+                  </button>
+                ))}
+              </nav>
+              <div className="min-w-0 flex-1 overflow-y-auto">
+                <div className="max-w-4xl space-y-6 px-6 pt-5 pb-12">
+                  {settingsTab === 'devices' && (
+                    <>
+                      <Group title="Output">
+                        <Row label="Play sounds on">
                           <Select
                             label="Play sounds on"
                             value={selectedOutputDevice}
                             options={getOutputDevices().map(d => ({ value: d.name, label: d.label }))}
                             onChange={handleOutputDeviceChange}
                           />
-                        </div>
-                        <div className="py-2">
-                          <label className="block text-sm text-fg mb-1">Volume</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="range"
-                              min={0}
-                              max={1}
-                              step={0.01}
-                              value={outputVolume}
-                              onChange={e => handleOutputVolumeChange(parseFloat(e.target.value))}
-                              className="w-full"
-                            />
-                            <span className="text-xs text-dim min-w-[32px] text-right">{Math.round(outputVolume * 100)}%</span>
-                          </div>
-                        </div>
-                      </div>
-                  </div>
-                  <MicSettings
-                    status={micStatus}
-                    busy={micBusy}
-                    error={micError}
-                    micVolume={virtualVolume}
-                    onMicVolumeChange={handleVirtualVolumeChange}
-                    onEnable={enableMic}
-                    onDisable={disableMic}
-                  />
-                </>
-              )}
-              {settingsTab === 'general' && (
-                <>
-                  <div className="section space-y-4">
-                    <h3 className="text-base font-medium">General</h3>
-                    <div className="flex flex-col gap-3">
-                      <label className="flex items-center space-x-2">
-                        <input
-                          type="checkbox"
-                          checked={concurrentAudio}
-                          onChange={e => handleConcurrentAudioChange(e.target.checked)}
-                        className="h-4 w-4"
-                        />
-                        <span className="text-fg text-sm">Play several sounds at once</span>
-                      </label>
-                    </div>
-                  </div>
-                  <div className="section space-y-4">
-                    <h3 className="text-base font-medium">Debug</h3>
-                    <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={debugAudioStatus}
-                      className="btn"
-                    >
-                      Debug audio status
-                    </button>
-                    <button
-                      onClick={async () => {
-                        try {
-                          await invoke('test_hotkey', { hotkey: 'Ctrl+1' });
-                        } catch (error) {
-                          console.error('Failed to test hotkey:', error);
-                        }
-                      }}
-                      className="btn"
-                    >
-                      Test hotkey (Ctrl+1)
-                    </button>
-                    <button
-                      onClick={async () => {
-                        try {
-                          setYtDlpUpdate({ busy: true });
-                          await invoke('update_yt_dlp');
-                          setYtDlpUpdate({ busy: false, text: 'yt-dlp is up to date.' });
-                        } catch (error) {
-                          console.error('Failed to update yt-dlp:', error);
-                          setYtDlpUpdate({ busy: false, error: true, text: String(error) });
-                        }
-                      }}
-                      className="btn"
-                    >
-                      {ytDlpUpdate.busy ? 'Updating…' : 'Update yt-dlp'}
-                    </button>
-                    </div>
-                    {ytDlpUpdate.text && (
-                      <p role="status" className={ytDlpUpdate.error ? 'error-text' : 'text-sm text-dim'}>{ytDlpUpdate.text}</p>
-                    )}
-                  </div>
-                </>
-              )}
-              {settingsTab === 'hotkeys' && (
-                <>
-                  <div className="section space-y-4">
-                    <h3 className="text-base font-medium">Hotkeys</h3>
-                    {hotkeysError && (
-                      <div className="text-danger-text text-sm">
-                        Error: {hotkeysError}
-                      </div>
-                    )}
-                    {hotkeysLoading && (
-                      <div className="text-dim text-sm">
-                        Loading hotkeys...
-                      </div>
-                    )}
-                    <div className="space-y-3">
-                      <HotkeySetting
-                        currentHotkey={globalStopHotkey}
-                        onHotkeyChange={async (hotkey: Hotkey | null) => {
-                          if (!hotkey) return;
-                          try {
-                            await invoke('register_global_stop_hotkey', { key: hotkey.key, modifiers: hotkey.modifiers });
-                          } catch (e) {
-
-                          }
-                        }}
+                        </Row>
+                        <VolumeRow label="Volume" value={outputVolume} onChange={handleOutputVolumeChange} />
+                      </Group>
+                      <MicSettings
+                        status={micStatus}
+                        busy={micBusy}
+                        error={micError}
+                        micVolume={virtualVolume}
+                        onMicVolumeChange={handleVirtualVolumeChange}
+                        onEnable={enableMic}
+                        onDisable={disableMic}
                       />
-                    </div>
-                    <div className="mt-6">
-                      <h4 className="text-sm font-medium mb-2">Sound hotkeys</h4>
-                      <div className="divide-y divide-line">
+                    </>
+                  )}
+                  {settingsTab === 'hotkeys' && (
+                    <>
+                      {hotkeysError && <p role="alert" className="error-text">{hotkeysError}</p>}
+                      <Group title="Playback">
+                        <Row label="Stop all sounds">
+                          <div className="w-80">
+                            <HotkeyInput
+                              value={globalStopHotkey}
+                              onChange={async (hotkey: Hotkey) => {
+                                try {
+                                  await invoke('register_global_stop_hotkey', { key: hotkey.key, modifiers: hotkey.modifiers });
+                                } catch (e) {
+                                  console.error('Failed to set stop hotkey:', e);
+                                }
+                                reloadHotkeyBindings();
+                              }}
+                            />
+                          </div>
+                          {globalStopHotkey && (
+                            <button
+                              title="Clear hotkey"
+                              className="text-dim hover:text-fg"
+                              onClick={async () => {
+                                await invoke('unregister_global_stop_hotkey').catch(console.error);
+                                reloadHotkeyBindings();
+                              }}
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                        </Row>
+                      </Group>
+                      <Group title="Sounds">
+                        {sounds.length === 0 && <Row label={hotkeysLoading ? 'Loading…' : 'No sounds yet'} />}
                         {sounds.map(sound => (
-                          <div key={sound.id} className="flex items-center py-2 gap-3">
-                            <span className="flex-1 truncate text-sm text-fg">{sound.name}</span>
-                            <div style={{ minWidth: 0, flexShrink: 0 }}>
+                          <Row key={sound.id} label={sound.display_name || sound.name}>
+                            <div className="w-80">
                               <HotkeyInput
                                 value={typeof sound.hotkey === 'string' ? undefined : sound.hotkey}
                                 onChange={(hotkey: Hotkey) => handleSetHotkey(sound.id, hotkey)}
                               />
                             </div>
-                          </div>
+                          </Row>
                         ))}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
+                      </Group>
+                    </>
+                  )}
+                  {settingsTab === 'general' && (
+                    <>
+                      <Group title="Playback">
+                        <Row label="Play several sounds at once" hint="When off, a new sound stops the one playing">
+                          <Switch label="Play several sounds at once" checked={concurrentAudio} onChange={handleConcurrentAudioChange} />
+                        </Row>
+                      </Group>
+                      <Group title="Troubleshooting">
+                        <Row
+                          label="YouTube downloader"
+                          hint={ytDlpUpdate.text
+                            ? <span role="status" className={ytDlpUpdate.error ? 'text-danger-text' : ''}>{ytDlpUpdate.text}</span>
+                            : 'Update yt-dlp if downloads stop working'}
+                        >
+                          <button
+                            disabled={ytDlpUpdate.busy}
+                            className="btn"
+                            onClick={async () => {
+                              setYtDlpUpdate({ busy: true });
+                              try {
+                                await invoke('update_yt_dlp');
+                                setYtDlpUpdate({ busy: false, text: 'yt-dlp is up to date' });
+                              } catch (error) {
+                                setYtDlpUpdate({ busy: false, error: true, text: String(error) });
+                              }
+                            }}
+                          >
+                            {ytDlpUpdate.busy ? 'Updating…' : 'Update'}
+                          </button>
+                        </Row>
+                        <Row label="Debug" hint="Writes details to the log">
+                          <button onClick={debugAudioStatus} className="btn">Audio status</button>
+                          <button onClick={() => invoke('test_hotkey', { hotkey: 'Ctrl+1' }).catch(console.error)} className="btn">Test hotkey</button>
+                        </Row>
+                      </Group>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           )}

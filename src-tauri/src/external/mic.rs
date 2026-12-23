@@ -82,7 +82,7 @@ fn status() -> Result<MicStatus, String> {
             pipewire::Mode::Filter => "filter".to_string(),
             pipewire::Mode::Virtual => "virtual".to_string(),
         });
-        return Ok(MicStatus { platform, supported: true, active: running, devices, message: None, mode });
+        return Ok(MicStatus { platform, supported: true, active: running, devices, message: pipewire::fallback_reason(), mode });
     }
     #[allow(unreachable_code)]
     Ok(MicStatus {

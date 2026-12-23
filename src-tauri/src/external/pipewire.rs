@@ -63,6 +63,8 @@ struct Running {
     /// Filter mode with isolation: Midah's own recording joins the filter's link group, so
     /// WirePlumber doesn't route it through the filter it feeds.
     link_group: Option<String>,
+    /// Why filter mode isn't in use although this system should support it.
+    fallback_reason: Option<String>,
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
@@ -201,33 +203,58 @@ pub fn running_mode() -> Option<Mode> {
     RUNNING.lock().unwrap().as_ref().map(|r| r.mode)
 }
 
-fn mix_sink() -> Result<u32, String> {
+pub fn fallback_reason() -> Option<String> {
+    RUNNING.lock().unwrap().as_ref().and_then(|r| r.fallback_reason.clone())
+}
+
+fn mix_sink(mono: bool) -> Result<u32, String> {
     load_module(&[
         "module-null-sink",
         &format!("sink_name={}", MIX_NAME),
         "rate=48000",
-        "channels=2",
-        "channel_map=front-left,front-right",
+        if mono { "channels=1" } else { "channels=2" },
+        if mono { "channel_map=mono" } else { "channel_map=front-left,front-right" },
         &format!("sink_properties=device.description=\"{}\"", MIX_DESCRIPTION),
     ])
 }
 
-fn wait_for_port(port: &str, timeout: Duration) -> bool {
+/// The filter's input channels ("FL", "FR", or just "MONO") in `pw-link -i` output.
+fn filter_channels(ports: &str) -> Vec<String> {
+    let prefix = format!("{}:input_", FILTER_IN_NAME);
+    ports.lines().filter_map(|l| l.trim().strip_prefix(prefix.as_str())).map(str::to_string).collect()
+}
+
+/// Waits for the filter's inputs. WirePlumber shapes them like the mic, so a mono mic gives a
+/// single MONO input; wait until they stop changing. Err says what went wrong.
+fn wait_for_filter(child: &mut Child, timeout: Duration) -> Result<Vec<String>, String> {
     let start = Instant::now();
+    let mut last: Vec<String> = Vec::new();
+    let mut since = Instant::now();
     while start.elapsed() < timeout {
+        if let Ok(Some(status)) = child.try_wait() {
+            let mut text = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut err, &mut text);
+            }
+            let text = text.trim();
+            return Err(if text.is_empty() { format!("pw-loopback stopped ({})", status) } else { format!("pw-loopback stopped: {}", text) });
+        }
         if let Ok(out) = Command::new("pw-link").arg("-i").output() {
-            if String::from_utf8_lossy(&out.stdout).lines().any(|l| l.trim() == port) {
-                return true;
+            let now = filter_channels(&String::from_utf8_lossy(&out.stdout));
+            if now != last {
+                last = now;
+                since = Instant::now();
+            } else if !last.is_empty() && since.elapsed() > Duration::from_millis(400) {
+                return Ok(last);
             }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    false
+    Err(format!("PipeWire didn't create the filter's inputs within {} seconds", timeout.as_secs()))
 }
 
 /// Filter mode: a smart filter in front of `real`, fed by the mic and the sounds sink.
 fn start_filter(real: &str, label: &str, isolate: bool) -> Result<(Vec<u32>, Child), String> {
-    let modules = vec![mix_sink()?];
     // With isolation the raw mic must not reach the filter: Midah records it and puts the
     // isolated voice into the mix instead.
     let capture = format!(
@@ -242,35 +269,66 @@ fn start_filter(real: &str, label: &str, isolate: bool) -> Result<(Vec<u32>, Chi
         label.replace('"', "'"),
         real
     );
-    let child = Command::new("pw-loopback")
+    let mut child = Command::new("pw-loopback")
         .args(["-n", LOOPBACK_GROUP, "--capture-props", &capture, "--playback-props", &playback])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| {
-            unload(&modules);
-            format!("Couldn't start pw-loopback: {}", e)
-        })?;
-    let mut child = child;
-    for ch in ["FL", "FR"] {
-        let input = format!("{}:input_{}", FILTER_IN_NAME, ch);
-        if !wait_for_port(&input, Duration::from_secs(3)) {
-            let _ = child.kill();
-            unload(&modules);
-            return Err("Midah's mic filter didn't appear in PipeWire".into());
+        .map_err(|e| format!("Couldn't start pw-loopback: {}", e))?;
+    match link_filter(&mut child) {
+        Ok(mix) => {
+            // Nobody reads its errors from here on; drain them so the pipe can't fill up.
+            if let Some(mut err) = child.stderr.take() {
+                std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+            }
+            Ok((vec![mix], child))
         }
-        // Input ports mix everything linked to them: the mic (linked by WirePlumber) and this.
-        if !ok("pw-link", &[&format!("{}:monitor_{}", MIX_NAME, ch), &input]) {
-            warn!("Couldn't link Midah sounds into the filter ({})", ch);
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(e)
         }
     }
-    Ok((modules, child))
+}
+
+/// Links two ports, giving a node that was just created a moment to get its ports.
+fn link_ports(from: &str, to: &str) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        let out = Command::new("pw-link").args([from, to]).env("LC_ALL", "C").output().map_err(|e| format!("Couldn't run pw-link: {}", e))?;
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        // WirePlumber may have made the same link already.
+        if out.status.success() || err.contains("File exists") {
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(2) {
+            return Err(format!("{} -> {}: {}", from, to, err));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Puts the sounds sink in front of the filter's inputs.
+fn link_filter(child: &mut Child) -> Result<u32, String> {
+    let channels = wait_for_filter(child, Duration::from_secs(3))?;
+    let mono = channels.len() == 1;
+    // A mono sink, so stereo sounds are mixed down once instead of doubling in the one input.
+    let mix = mix_sink(mono)?;
+    for ch in &channels {
+        let from = if mono { "MONO" } else { ch.as_str() };
+        // Input ports mix everything linked to them: the mic (linked by WirePlumber) and this.
+        if let Err(e) = link_ports(&format!("{}:monitor_{}", MIX_NAME, from), &format!("{}:input_{}", FILTER_IN_NAME, ch)) {
+            unload(&[mix]);
+            return Err(format!("PipeWire didn't connect Midah's sounds to the filter: {}", e));
+        }
+    }
+    Ok(mix)
 }
 
 /// Virtual mic mode: "Midah Microphone" made of `real` plus the sounds.
 fn start_virtual(real: Option<&str>, isolate: bool) -> Result<Vec<u32>, String> {
-    let mut modules = vec![mix_sink()?];
+    let mut modules = vec![mix_sink(false)?];
     match load_module(&[
         "module-remap-source",
         &format!("master={}.monitor", MIX_NAME),
@@ -365,6 +423,7 @@ pub fn start_with(mic: Option<String>, isolate: bool) -> Result<(), String> {
 
     let mut mode = pick_mode();
     let mut filter = None;
+    let mut fallback_reason = None;
     let modules = match (mode, real_mic.as_deref()) {
         (Mode::Filter, Some(real)) => {
             let label = sources.iter().find(|s| s.id == real).map(|s| s.label.clone()).unwrap_or_else(|| real.to_string());
@@ -375,6 +434,7 @@ pub fn start_with(mic: Option<String>, isolate: bool) -> Result<(), String> {
                 }
                 Err(e) => {
                     warn!("Filter mode failed ({}), using Midah Microphone instead", e);
+                    fallback_reason = Some(e);
                     mode = Mode::Virtual;
                     start_virtual(Some(real), isolate)?
                 }
@@ -400,6 +460,7 @@ pub fn start_with(mic: Option<String>, isolate: bool) -> Result<(), String> {
         previous_default,
         isolate,
         link_group,
+        fallback_reason,
     });
     Ok(())
 }
@@ -424,6 +485,23 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_filter_inputs_of_stereo_and_mono_mics() {
+        let stereo = "midah_mix:playback_FL\nmidah_filter_in:input_FL\nmidah_filter_in:input_FR\n";
+        assert_eq!(filter_channels(stereo), ["FL", "FR"]);
+        assert_eq!(filter_channels("other:input_FL\nmidah_filter_in:input_MONO\n"), ["MONO"]);
+        assert!(filter_channels("other:input_FL\n").is_empty());
+    }
+
+    /// The stand-in mic for the tests below; MIDAH_TEST_MONO=1 makes it mono, like most headsets.
+    fn fake_mic() -> u32 {
+        let mono = std::env::var_os("MIDAH_TEST_MONO").is_some();
+        let map = if mono { "channel_map=mono" } else { "channel_map=front-left,front-right" };
+        let channels = if mono { "channels=1" } else { "channels=2" };
+        load_module(&["module-null-sink", "media.class=Audio/Source/Virtual", "sink_name=fake_mic", channels, map]).unwrap()
+    }
+
     use std::io::Read;
     use std::process::Stdio;
 
@@ -507,7 +585,7 @@ mod tests {
     #[ignore]
     fn midah_sounds_reach_the_mic() {
         // A stand-in hardware mic humming at 440 Hz (a plain node, like a real alsa_input).
-        let fake = load_module(&["module-null-sink", "media.class=Audio/Source/Virtual", "sink_name=fake_mic", "channel_map=front-left,front-right"]).unwrap();
+        let fake = fake_mic();
         pactl(&["set-default-source", "fake_mic"]).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let hum = dir.path().join("hum.wav");
@@ -515,8 +593,9 @@ mod tests {
         let mut hum_player = Command::new("pw-play").args(["--target", "fake_mic", hum.to_str().unwrap()]).spawn().unwrap();
 
         start(None).unwrap();
+        pin_player();
         let mode = running_mode().unwrap();
-        println!("mode: {:?}", mode);
+        println!("mode: {:?} {}", mode, fallback_reason().unwrap_or_default());
         assert_eq!(running_mic().as_deref(), Some("fake_mic"));
         assert!(list_sources().iter().any(|s| s.id == "fake_mic" && s.is_default), "the wrapped mic reads as default");
         assert!(!list_sources().iter().any(|s| is_ours(&s.id)), "Midah's own nodes aren't offered as mics");
@@ -546,22 +625,38 @@ mod tests {
         let modules = pactl(&["list", "short", "modules"]).unwrap();
         assert!(!modules.contains(SOURCE_NAME) && !modules.contains(MIX_NAME), "modules removed");
         // With Midah gone, the mic is plain again.
-        // WirePlumber may re-place the stand-in hum when the graph changes (a real mic has
-        // no stream feeding it), so pin it back to the fake mic by port.
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let inputs = String::from_utf8_lossy(&Command::new("pw-link").arg("-i").output().unwrap().stdout).to_string();
-        for ch in ["FL", "FR"] {
-            let _ = Command::new("pw-link").args(["-d", &format!("pw-play:output_{}", ch), &format!("auto_null:playback_{}", ch)]).status();
-            if let Some(port) = inputs.lines().map(str::trim).find(|l| l.starts_with("fake_mic:") && l.ends_with(ch)) {
-                let _ = Command::new("pw-link").args([&format!("pw-play:output_{}", ch), port]).status();
-            }
-        }
+        // WirePlumber may re-place the stand-in hum when the graph changes.
+        pin_player();
         let (mic, sound, off) = strengths(&record("fake_mic", 2.0));
         println!("after stop: 440 {:.4} 1000 {:.4} 700 {:.4}", mic, sound, off);
         assert!(mic > off * 10.0 && sound < mic / 10.0, "after stop the mic carries no sounds");
 
         let _ = hum_player.kill();
         let _ = pactl(&["unload-module", &fake.to_string()]);
+    }
+
+    /// A real mic has no player feeding it; pin the stand-in's player to the fake mic by port,
+    /// away from wherever WirePlumber put it.
+    fn pin_player() {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let links = String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout).to_string();
+        let mut cur = None;
+        for line in links.lines() {
+            if !line.starts_with(' ') {
+                cur = line.starts_with("pw-play:").then(|| line.to_string());
+            } else if let (Some(src), Some(dst)) = (cur.as_ref(), line.trim().strip_prefix("|-> ")) {
+                let _ = Command::new("pw-link").args(["-d", src, dst]).status();
+            }
+        }
+        let inputs = String::from_utf8_lossy(&Command::new("pw-link").arg("-i").output().unwrap().stdout).to_string();
+        for ch in ["FL", "FR"] {
+            if let Some(port) = inputs.lines().map(str::trim).find(|l| l.starts_with("fake_mic:") && (l.ends_with(ch) || l.ends_with("MONO"))) {
+                // The player has one MONO output if it was last linked to something mono.
+                for out in [ch, "MONO"] {
+                    let _ = Command::new("pw-link").args([&format!("pw-play:output_{out}"), port]).stderr(Stdio::null()).status();
+                }
+            }
+        }
     }
 
     fn dump(path: &str, x: &[f32]) {
@@ -587,7 +682,7 @@ mod tests {
             }
         }
         w.finalize().unwrap();
-        let fake = load_module(&["module-null-sink", "media.class=Audio/Source/Virtual", "sink_name=fake_mic", "channel_map=front-left,front-right"]).unwrap();
+        let fake = fake_mic();
         pactl(&["set-default-source", "fake_mic"]).unwrap();
 
         std::env::set_var("MIDAH_VOICE_ISOLATION", "1");
@@ -595,27 +690,7 @@ mod tests {
         crate::audio::voice::start(None);
         let t0 = std::time::Instant::now();
         let mut player = Command::new("pw-play").args(["--target", "fake_mic", wav.to_str().unwrap()]).spawn().unwrap();
-        // A real mic has no player feeding it; pin the stand-in to the fake mic by port, away
-        // from wherever WirePlumber put it.
-        let pin = || {
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            let links = String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout).to_string();
-            let mut cur = None;
-            for line in links.lines() {
-                if !line.starts_with(' ') {
-                    cur = line.strip_prefix("pw-play:").map(|p| format!("pw-play:{p}"));
-                } else if let (Some(src), Some(dst)) = (cur.as_ref(), line.trim().strip_prefix("|-> ")) {
-                    let _ = Command::new("pw-link").args(["-d", src, dst]).status();
-                }
-            }
-            let inputs = String::from_utf8_lossy(&Command::new("pw-link").arg("-i").output().unwrap().stdout).to_string();
-            for ch in ["FL", "FR"] {
-                if let Some(port) = inputs.lines().map(str::trim).find(|l| l.starts_with("fake_mic:") && l.ends_with(ch)) {
-                    let _ = Command::new("pw-link").args([&format!("pw-play:output_{ch}"), port]).status();
-                }
-            }
-        };
-        pin();
+        pin_player();
         while crate::audio::voice::status().state != "on" {
             if t0.elapsed().as_secs() >= 12 {
                 println!("{}", String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout));
@@ -632,7 +707,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         println!("{}", String::from_utf8_lossy(&Command::new("pw-link").arg("-l").output().unwrap().stdout));
-        let on = record("fake_mic", 7.0);
+        // What apps listen to: the mic itself, or Midah Microphone in virtual mode.
+        let heard = if running_mode() == Some(Mode::Virtual) { SOURCE_NAME } else { "fake_mic" };
+        let on = record(heard, 7.0);
         dump(&format!("{out_dir}/rec_on.f32"), &on);
         let (_, beep_on, off_band) = strengths(&on);
         println!("isolation on : 1 kHz (sound) {:.4}  700 Hz {:.4}", beep_on, off_band);
@@ -640,18 +717,19 @@ mod tests {
         crate::audio::voice::stop();
         std::env::set_var("MIDAH_VOICE_ISOLATION", "0");
         start_with(None, false).unwrap();
-        pin();
+        pin_player();
         crate::audio::mic::mic_mixer().play("beep", crate::audio::SymphoniaAudioSource::new(beep.to_str().unwrap(), 0.0).unwrap(), 0.3);
         while t0.elapsed().as_secs_f32() < 26.0 {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let off = record("fake_mic", 7.0);
+        let off = record(heard, 7.0);
         dump(&format!("{out_dir}/rec_off.f32"), &off);
         let (_, beep_off, _) = strengths(&off);
         println!("isolation off: 1 kHz (sound) {:.4}", beep_off);
         stop();
         let _ = player.kill();
         let _ = pactl(&["unload-module", &fake.to_string()]);
+        assert!(beep_off > 0.01, "the sound never reached the mic");
         assert!(beep_on > beep_off * 0.7, "the sound must not go through isolation ({beep_on} vs {beep_off})");
     }
 }

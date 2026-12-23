@@ -21,7 +21,7 @@ export const Navigation = ({ activeTab, onTabChange }: NavigationProps) => {
             <button
               key={id}
               onClick={() => onTabChange(id)}
-              className={`py-3 px-2 border-b-2 font-medium transition-all duration-300 ${
+              className={`py-3 px-2 -outline-offset-2 border-b-2 font-medium transition-all duration-300 ${
                 activeTab === id
                   ? 'border-fg text-fg'
                   : 'border-transparent text-dim hover:text-fg hover:border-line'

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MicStatus } from '../types';
 import { Select } from './Select';
+import { Group, Row, Switch, VolumeRow } from './Settings';
 
 interface MicSettingsProps {
   status: MicStatus | null;
@@ -13,76 +14,67 @@ interface MicSettingsProps {
 }
 
 export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange, onEnable, onDisable }: MicSettingsProps) => {
+  const [picked, setPicked] = useState('');
   const isWindows = status?.platform === 'windows';
   const devices = status?.devices ?? [];
   const wrapped = devices.find(d => d.enabled);
-  const [picked, setPicked] = useState<string>('');
   const selected = picked || wrapped?.id || devices.find(d => d.is_default)?.id || devices[0]?.id || '';
-  const selectedDevice = devices.find(d => d.id === selected);
+  const enabled = !!devices.find(d => d.id === selected)?.enabled;
+
+  if (!status || !status.supported) {
+    return (
+      <Group title="Microphone">
+        <Row label={status ? "Sounds can't reach your mic" : 'Checking your microphone…'} hint={status?.message} />
+      </Group>
+    );
+  }
+
+  const pick = (id: string) => {
+    setPicked(id);
+    // Windows asks for permission per mic, so there it waits for the switch.
+    if (!isWindows && status.active) onEnable(id);
+  };
+
+  const hint = busy
+    ? 'Setting up…'
+    : enabled
+    ? isWindows || status.mode === 'filter'
+      ? 'Apps using this mic hear your sounds'
+      : 'Apps hear them through "Midah Microphone"'
+    : isWindows
+    ? 'Windows asks for permission, and audio cuts out for a second'
+    : 'Only you hear your sounds';
 
   return (
-    <div className="section">
-      <h3 className="text-base font-medium">Microphone</h3>
-      <div className="space-y-4 mt-4">
-          {!status && <p className="text-sm text-dim">Checking…</p>}
-          {status && !status.supported && (
-            <p className="text-sm text-fg">{status.message}</p>
-          )}
-          {status?.supported && (
-            <>
-              <p className="text-sm text-fg">
-                {status.active
-                  ? isWindows || status.mode === 'filter'
-                    ? `Sounds play through ${wrapped?.label ?? 'your microphone'}.`
-                    : 'Sounds play through "Midah Microphone", your default input while Midah is open.'
-                  : 'Sounds aren\'t reaching a microphone yet.'}
-              </p>
-              <div className="flex items-center justify-between py-2 gap-3">
-                <span className="text-sm text-fg">{isWindows ? 'Microphone' : 'Your microphone'}</span>
-                <Select
-                  label={isWindows ? 'Microphone' : 'Your microphone'}
-                  value={selected}
-                  options={devices.map(d => ({ value: d.id, label: `${d.label}${d.is_default ? ' (default)' : ''}` }))}
-                  onChange={setPicked}
-                />
-              </div>
-              <div className="flex gap-2">
-                {selectedDevice?.enabled ? (
-                  <button
-                    disabled={busy}
-                    onClick={() => onDisable(selected)}
-                    className="btn"
-                  >{isWindows ? 'Remove from this mic' : 'Turn off'}</button>
-                ) : (
-                  <button
-                    disabled={busy || !selected}
-                    onClick={() => onEnable(selected)}
-                    className="btn btn-light"
-                  >{busy ? 'Setting up…' : isWindows ? 'Play sounds through this mic' : (status.active ? 'Use this mic' : 'Turn on')}</button>
-                )}
-              </div>
-              {isWindows && !selectedDevice?.enabled && (
-                <p className="text-sm text-dim">Windows will ask for permission, and audio cuts out for a second.</p>
-              )}
-              {error && <p role="alert" className="error-text whitespace-pre-wrap">{error}</p>}
-              <div className="py-2">
-                <label className="block text-sm text-fg mb-1">Sound volume in mic</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={micVolume}
-                    onChange={e => onMicVolumeChange(parseFloat(e.target.value))}
-                    className="w-full"
-                  />
-                  <span className="text-xs text-dim min-w-[32px] text-right">{Math.round(micVolume * 100)}%</span>
-                </div>
-              </div>
-            </>
-          )}
-      </div>
-    </div>
+    <Group title="Microphone">
+      <Row label="Your microphone">
+        <Select
+          label="Your microphone"
+          value={selected}
+          options={devices.map(d => ({ value: d.id, label: `${d.label}${d.is_default ? ' (default)' : ''}` }))}
+          onChange={pick}
+        />
+      </Row>
+      <Row label="Play sounds into your mic" hint={hint}>
+        <Switch
+          label="Play sounds into your mic"
+          checked={enabled}
+          disabled={busy || !selected}
+          onChange={on => (on ? onEnable(selected) : onDisable(selected))}
+        />
+      </Row>
+      {status.active && status.message && (
+        <div className="flex items-center justify-between gap-6 px-4 py-3">
+          <div className="min-w-0 text-sm">
+            <p className="text-danger-text">Midah couldn't add itself to your own mic, so it made a separate one.</p>
+            <p>In apps where you picked a mic by name, switch to "Midah Microphone".</p>
+            <p className="mt-1 break-words text-xs text-dim">Reason: {status.message}</p>
+          </div>
+          <button disabled={busy} onClick={() => onEnable(selected)} className="btn flex-shrink-0">Try again</button>
+        </div>
+      )}
+      {error && <p role="alert" className="error-text whitespace-pre-wrap px-4 py-3">{error}</p>}
+      <VolumeRow label="Sound volume in your mic" value={micVolume} onChange={onMicVolumeChange} />
+    </Group>
   );
 };

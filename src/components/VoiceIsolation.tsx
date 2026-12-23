@@ -11,6 +11,12 @@ interface Props {
   busy: boolean;
 }
 
+const VoiceIcon = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true" className={className}>
+    <path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3" />
+  </svg>
+);
+
 const short = (s: VoiceStatus): string => {
   if (!s.enabled) return 'Off';
   switch (s.state) {
@@ -53,7 +59,7 @@ export const VoiceIsolation = ({ micActive, onUpdateEffect, busy }: Props) => {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const hide = useRef<number>();
 
   useEffect(() => {
     invoke<VoiceStatus>('get_voice_status').then(setStatus).catch(() => {});
@@ -63,26 +69,12 @@ export const VoiceIsolation = ({ micActive, onUpdateEffect, busy }: Props) => {
     };
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', key);
-    };
-  }, [open]);
-
   if (!status) return null;
 
   const toggle = async () => {
     const enabled = !status.enabled;
     setSaving(true);
-    setOpen(enabled);
+    setOpen(true);
     try {
       setStatus(await invoke<VoiceStatus>('set_voice_isolation', { enabled }));
     } catch (e) {
@@ -92,45 +84,59 @@ export const VoiceIsolation = ({ micActive, onUpdateEffect, busy }: Props) => {
     }
   };
 
-  const failed = status.enabled && status.state === 'error';
-  const usable = micActive || status.enabled;
+  const on = status.enabled;
+  const failed = on && ['error', 'unsupported'].includes(status.state);
+  const working = on && ['downloading', 'loading', 'learning'].includes(status.state);
+  const usable = micActive || on;
+
+  // A short delay, so the pointer can cross into the panel to use its button.
+  const show = () => {
+    window.clearTimeout(hide.current);
+    setOpen(true);
+  };
+  const leave = () => {
+    hide.current = window.setTimeout(() => setOpen(false), 150);
+  };
 
   return (
-    <div ref={root} className="relative flex items-center gap-3">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="text-left">
-        <span className="block text-sm leading-tight text-fg">Noise suppression</span>
-        <span className={`block text-xs ${failed ? 'text-danger-text' : 'text-dim'}`}>{short(status)}</span>
-      </button>
+    <div className="relative" onMouseEnter={show} onMouseLeave={leave} onFocus={show} onBlur={leave}>
       <button
         type="button"
-        role="switch"
         aria-label="Noise suppression"
-        aria-checked={status.enabled}
-        disabled={saving || !usable}
-        onClick={toggle}
-        className={`relative h-5 w-9 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${status.enabled ? 'bg-fg' : 'bg-control-hover'}`}
+        aria-pressed={on}
+        aria-describedby="noise-suppression-info"
+        aria-disabled={saving || !usable}
+        onClick={() => !saving && usable && toggle()}
+        className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+          failed ? 'bg-control text-danger-text' : on ? 'bg-fg text-page' : 'bg-control text-dim hover:text-fg'
+        } ${usable ? '' : 'opacity-50'}`}
       >
-        <span className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${status.enabled ? 'left-[18px] bg-page' : 'left-0.5 bg-fg'}`} />
+        <VoiceIcon className={`h-4 w-4 ${working ? 'animate-pulse' : ''}`} />
       </button>
       {open && (
-        <div className="popup absolute right-0 top-full z-50 mt-3 w-72 space-y-3 p-4 text-sm">
-          <p className={failed ? 'error-text break-words' : 'text-fg'}>
-            {usable ? detail(status) : 'Turn on your microphone in Settings first.'}
+        <div id="noise-suppression-info" role="tooltip" className="popup absolute right-0 top-full z-50 mt-2 w-72 space-y-2 p-4 text-sm">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="font-medium">Noise suppression</p>
+            <p className={`text-xs ${failed ? 'text-danger-text' : 'text-dim'}`}>{short(status)}</p>
+          </div>
+          <p className={failed ? 'error-text break-words' : 'text-dim'}>
+            {usable ? detail(status) : 'Turn on "Play sounds into your mic" in Settings first.'}
           </p>
-          {status.enabled && status.state === 'downloading' && (
+          {on && status.state === 'downloading' && (
             <div className="h-1 overflow-hidden rounded bg-control-hover">
               <div className="h-full bg-fg transition-all" style={{ width: `${Math.round((status.progress ?? 0) * 100)}%` }} />
             </div>
           )}
-          {status.enabled && (status.state === 'on' || status.state === 'learning') && (
+          {on && ['on', 'learning'].includes(status.state) && (
             <p className="text-dim">Turn off Discord's own noise suppression, or it muffles your sounds.</p>
           )}
-          {status.enabled && status.state === 'on' && (
-            <button onClick={() => invoke('relearn_voice').catch(() => {})} className="btn">Learn my voice again</button>
+          {on && status.state === 'on' && (
+            <button onClick={() => invoke('relearn_voice').catch(() => {})} className="btn w-full">Learn my voice again</button>
           )}
-          {status.enabled && status.state === 'unsupported' && onUpdateEffect && (
-            <button disabled={busy} onClick={onUpdateEffect} className="btn btn-light">{busy ? 'Updating…' : 'Update'}</button>
+          {on && status.state === 'unsupported' && onUpdateEffect && (
+            <button disabled={busy} onClick={onUpdateEffect} className="btn btn-light w-full">{busy ? 'Updating…' : 'Update'}</button>
           )}
+          {usable && !working && <p className="text-xs text-dim">Click the icon to turn it {on ? 'off' : 'on'}.</p>}
         </div>
       )}
     </div>
