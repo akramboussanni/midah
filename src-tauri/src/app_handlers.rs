@@ -134,32 +134,10 @@ pub async fn download_dependencies(app: AppHandle) -> Result<serde_json::Value, 
 }
 
 #[tauri::command]
-pub async fn update_yt_dlp(app: AppHandle) -> Result<String, String> {
-    use crate::external::dependencies::{DependencyManager, DependencyType};
-    use crate::external::shell::call_shell_process;
-    
-    let dep_manager = DependencyManager::new().map_err(|e| e.to_string())?;
-    
-    match dep_manager.find_dependency(&app, DependencyType::YtDlp).await {
-        Ok(yt_dlp_path) => {
-            let result = call_shell_process(
-                &app,
-                &yt_dlp_path.to_string_lossy(),
-                &["--update"],
-                None,
-                60,
-            ).await.map_err(|e| format!("Failed to update yt-dlp: {}", e))?;
-            
-            if result.exit_code == Some(0) {
-                Ok(format!("yt-dlp updated successfully: {}", result.stdout))
-            } else {
-                Err(format!("yt-dlp update failed: {}", result.stderr))
-            }
-        }
-        Err(_) => {
-            Err("yt-dlp not found. Please install it first.".to_string())
-        }
-    }
+pub async fn update_yt_dlp() -> Result<String, String> {
+    get_dependency_manager()?
+        .update_yt_dlp()
+        .await
+        .map(|path| format!("yt-dlp updated: {}", path.display()))
+        .map_err(|e| format!("Failed to update yt-dlp: {:#}", e))
 }
-
- 

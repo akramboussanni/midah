@@ -206,7 +206,7 @@ impl YouTubeService {
         let yt_dlp_path = dep_manager.ensure_dependency(app, DependencyType::YtDlp).await
             .context("Failed to ensure yt-dlp is available")?;
 
-        let _ffmpeg_path = dep_manager.ensure_dependency(app, DependencyType::Ffmpeg).await
+        let ffmpeg_path = dep_manager.ensure_dependency(app, DependencyType::Ffmpeg).await
             .context("Failed to ensure ffmpeg is available")?;
 
         let video_url = format!("https://www.youtube.com/watch?v={}", video_id);
@@ -222,107 +222,39 @@ impl YouTubeService {
         };
         let _ = app.emit("youtube-download-progress", initial_progress);
 
-        let (mut child, _) = app
-            .shell()
-            .command(&yt_dlp_path)
-            .args(&[
-                "--extract-audio",
-                "--audio-format", "mp3",
-                "--audio-quality", "0",
-                "--output", output_template.to_str().unwrap(),
-                "--no-playlist",
-                "--progress",
-                "--newline",
-                &video_url,
-            ])
-            .spawn()
-            .map_err(|e| anyhow::anyhow!("Failed to spawn yt-dlp: {}", e))?;
+        let args = [
+            "--extract-audio",
+            "--audio-format", "mp3",
+            "--audio-quality", "0",
+            "--ffmpeg-location", ffmpeg_path.to_str().context("ffmpeg path is not valid UTF-8")?,
+            "--output", output_template.to_str().context("Temp path is not valid UTF-8")?,
+            "--no-playlist",
+            "--progress",
+            "--newline",
+            &video_url,
+        ];
 
-        let init_progress = DownloadProgress {
-            video_id: video_id.to_string(),
-            status: "initializing".to_string(),
-            progress: 0.0,
-            downloaded_bytes: None,
-            total_bytes: None,
-        };
-        let _ = app.emit("youtube-download-progress", init_progress);
-
-        let mut has_seen_progress = false;
-        let mut has_reached_100 = false;
-
-        while let Some(event) = child.recv().await {
-            match event {
-                CommandEvent::Stdout(data) => {
-                    if let Ok(line) = String::from_utf8(data) {
-                        let line = line.trim();
-                        info!("yt-dlp output: {}", line);
-                        if line.contains('%') {
-                            if let Some(percent_str) = line.split_whitespace().find(|s| s.ends_with('%')) {
-                                if let Ok(percent) = percent_str.trim_end_matches('%').parse::<f32>() {
-                                    if !has_seen_progress {
-                                        has_seen_progress = true;
-                                    }
-                                    
-                                    if percent >= 100.0 && !has_reached_100 {
-                                        has_reached_100 = true;
-                                    }
-                                    
-                                    let status = if has_reached_100 {
-                                        "finalizing".to_string()
-                                    } else {
-                                        "downloading".to_string()
-                                    };
-                                    
-                                    let progress_event = DownloadProgress {
-                                        video_id: video_id.to_string(),
-                                        status,
-                                        progress: percent,
-                                        downloaded_bytes: None,
-                                        total_bytes: None,
-                                    };
-                                    let _ = app.emit("youtube-download-progress", progress_event);
-                                }
-                            }
-                        }
-                    }
-                }
-                CommandEvent::Stderr(data) => {
-                    if let Ok(line) = String::from_utf8(data) {
-                        let line = line.trim();
-                        if !line.is_empty() && !line.contains("WARNING") {
-                            warn!("yt-dlp stderr: {}", line);
-                        }
-                    }
-                }
-                CommandEvent::Error(e) => {
-                    error!("yt-dlp error: {}", e);
-                    let error_progress = DownloadProgress {
-                        video_id: video_id.to_string(),
-                        status: "error".to_string(),
-                        progress: 0.0,
-                        downloaded_bytes: None,
-                        total_bytes: None,
-                    };
-                    let _ = app.emit("youtube-download-progress", error_progress);
-                    return Err(anyhow::anyhow!("yt-dlp error: {}", e));
-                }
-                CommandEvent::Terminated(exit_status) => {
-                    if exit_status.code != Some(0) {
-                        error!("yt-dlp process failed with status: {:?}", exit_status);
-                        let error_progress = DownloadProgress {
-                            video_id: video_id.to_string(),
-                            status: "error".to_string(),
-                            progress: 0.0,
-                            downloaded_bytes: None,
-                            total_bytes: None,
-                        };
-                        let _ = app.emit("youtube-download-progress", error_progress);
-                        return Err(anyhow::anyhow!("yt-dlp process failed"));
-                    }
-                    break;
-                }
-                _ => {}
+        let mut result = run_yt_dlp(app, &yt_dlp_path, &args, video_id).await;
+        if let Err(e) = &result {
+            // Usually YouTube changed something and yt-dlp already has a fix out.
+            warn!("yt-dlp failed ({}), checking for a newer version", e);
+            match dep_manager.refresh_yt_dlp_after_failure().await {
+                Ok(Some(path)) => result = run_yt_dlp(app, &path, &args, video_id).await,
+                Ok(None) => info!("yt-dlp is already recent, not retrying"),
+                Err(e) => warn!("Could not update yt-dlp: {:#}", e),
             }
+        }
+        if let Err(e) = result {
+            error!("Download of {} failed: {}", video_id, e);
+            let error_progress = DownloadProgress {
+                video_id: video_id.to_string(),
+                status: "error".to_string(),
+                progress: 0.0,
+                downloaded_bytes: None,
+                total_bytes: None,
+            };
+            let _ = app.emit("youtube-download-progress", error_progress);
+            return Err(e);
         }
 
         let completion_progress = DownloadProgress {
@@ -373,6 +305,69 @@ impl YouTubeService {
         info!("Successfully downloaded video {} to {:?}", video_id, final_path);
         Ok(final_path.to_string_lossy().to_string())
     }
+}
+
+/// Runs yt-dlp once, reporting progress. On failure the error is yt-dlp's own last ERROR line.
+async fn run_yt_dlp(app: &tauri::AppHandle, yt_dlp: &Path, args: &[&str], video_id: &str) -> Result<()> {
+    let (mut child, _) = app
+        .shell()
+        .command(yt_dlp)
+        .args(args)
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("Failed to spawn yt-dlp: {}", e))?;
+
+    let emit = |status: &str, progress: f32| {
+        let _ = app.emit("youtube-download-progress", DownloadProgress {
+            video_id: video_id.to_string(),
+            status: status.to_string(),
+            progress,
+            downloaded_bytes: None,
+            total_bytes: None,
+        });
+    };
+    emit("initializing", 0.0);
+
+    let mut has_reached_100 = false;
+    let mut last_error = None;
+
+    while let Some(event) = child.recv().await {
+        match event {
+            CommandEvent::Stdout(data) => {
+                let line = String::from_utf8_lossy(&data);
+                let line = line.trim();
+                info!("yt-dlp output: {}", line);
+                let percent = line
+                    .split_whitespace()
+                    .find_map(|s| s.strip_suffix('%'))
+                    .and_then(|s| s.parse::<f32>().ok());
+                if let Some(percent) = percent {
+                    has_reached_100 |= percent >= 100.0;
+                    emit(if has_reached_100 { "finalizing" } else { "downloading" }, percent);
+                }
+            }
+            CommandEvent::Stderr(data) => {
+                let line = String::from_utf8_lossy(&data);
+                let line = line.trim();
+                if let Some(message) = line.strip_prefix("ERROR: ") {
+                    last_error = Some(message.to_string());
+                }
+                if !line.is_empty() && !line.contains("WARNING") {
+                    warn!("yt-dlp stderr: {}", line);
+                }
+            }
+            CommandEvent::Error(e) => return Err(anyhow::anyhow!("yt-dlp error: {}", e)),
+            CommandEvent::Terminated(status) => {
+                if status.code == Some(0) {
+                    return Ok(());
+                }
+                return Err(anyhow::anyhow!(
+                    last_error.unwrap_or_else(|| format!("yt-dlp exited with {:?}", status.code))
+                ));
+            }
+            _ => {}
+        }
+    }
+    Err(anyhow::anyhow!("yt-dlp ended unexpectedly"))
 }
 
 fn urlencoding_decode(s: &str) -> String {

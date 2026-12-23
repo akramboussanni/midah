@@ -3,10 +3,11 @@ use std::{
     env,
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use reqwest::Client;
 use tempfile::tempdir;
-use tracing::info;
+use tracing::{info, warn};
 use zip::ZipArchive;
 use std::io::Cursor;
 use crate::external::shell::call_shell_process;
@@ -43,15 +44,20 @@ impl DependencyType {
     fn get_download_url(&self, platform: &str) -> Result<String> {
         match self {
             DependencyType::YtDlp => {
-                let url = match platform {
-                    "windows-x64" | "windows-x86" => {
-                        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
-                    }
+                // The standalone builds: the plain "yt-dlp" asset is a zipapp that needs the
+                // user to have a recent enough Python.
+                let asset = match platform {
+                    "windows-x64" => "yt-dlp.exe",
+                    "windows-x86" => "yt-dlp_x86.exe",
+                    "macos-x64" | "macos-arm64" => "yt-dlp_macos",
+                    "linux-x64" => "yt-dlp_linux",
+                    "linux-arm64" => "yt-dlp_linux_aarch64",
                     _ => {
-                        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+                        return Err(anyhow::anyhow!("Unsupported platform for yt-dlp: {}", platform));
                     }
                 };
-                Ok(url.to_string())
+                let url = format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{}", asset);
+                Ok(url)
             }
             DependencyType::Ffmpeg => {
                 let url = match platform {
@@ -109,6 +115,15 @@ impl DependencyType {
         Err(anyhow::anyhow!("{} executable not found in extracted files", self.name()))
     }
 }
+
+/// YouTube breaks old yt-dlp releases every few weeks, so Midah's copy is replaced once it is
+/// this old.
+const YT_DLP_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// After a failed download, a copy younger than this is assumed current and not fetched again.
+const YT_DLP_RETRY_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Held while yt-dlp is being checked or replaced, so parallel downloads fetch it only once.
+static YT_DLP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub struct DependencyManager {
     client: Client,
@@ -209,12 +224,54 @@ impl DependencyManager {
     }
 
     pub async fn ensure_dependency(&self, app_handle: &tauri::AppHandle, dep_type: DependencyType) -> Result<PathBuf> {
+        if dep_type == DependencyType::YtDlp {
+            return self.ensure_yt_dlp(app_handle).await;
+        }
         if let Ok(path) = self.find_dependency(app_handle, dep_type).await {
             info!("{} found at: {:?}", dep_type.name(), path);
             return Ok(path);
         }
         info!("{} not found, downloading...", dep_type.name());
         self.download_dependency(dep_type).await
+    }
+
+    /// Midah's own, recent yt-dlp. A yt-dlp already on the system is only used when ours can't be
+    /// downloaded: distro packages are often too old for YouTube and can't update themselves.
+    async fn ensure_yt_dlp(&self, app_handle: &tauri::AppHandle) -> Result<PathBuf> {
+        let _guard = YT_DLP_LOCK.lock().await;
+        let own = self.download_dir.join(DependencyType::YtDlp.executable_name());
+        if own.exists() {
+            if is_older_than(&own, YT_DLP_MAX_AGE) {
+                info!("yt-dlp is outdated, updating...");
+                if let Err(e) = self.download_dependency(DependencyType::YtDlp).await {
+                    warn!("Could not update yt-dlp, using the current copy: {:#}", e);
+                }
+            }
+            return Ok(own);
+        }
+        match self.download_dependency(DependencyType::YtDlp).await {
+            Ok(path) => Ok(path),
+            Err(e) => {
+                warn!("Could not download yt-dlp, looking for one on the system: {:#}", e);
+                self.find_dependency(app_handle, DependencyType::YtDlp).await.map_err(|_| e)
+            }
+        }
+    }
+
+    /// Replaces Midah's yt-dlp with the latest release.
+    pub async fn update_yt_dlp(&self) -> Result<PathBuf> {
+        let _guard = YT_DLP_LOCK.lock().await;
+        self.download_dependency(DependencyType::YtDlp).await
+    }
+
+    /// Called when yt-dlp failed. Returns a newer copy to retry with, or None if ours is recent.
+    pub async fn refresh_yt_dlp_after_failure(&self) -> Result<Option<PathBuf>> {
+        let _guard = YT_DLP_LOCK.lock().await;
+        let own = self.download_dir.join(DependencyType::YtDlp.executable_name());
+        if own.exists() && !is_older_than(&own, YT_DLP_RETRY_AGE) {
+            return Ok(None);
+        }
+        self.download_dependency(DependencyType::YtDlp).await.map(Some)
     }
 
     async fn download_dependency(&self, dep_type: DependencyType) -> Result<PathBuf> {
@@ -246,9 +303,13 @@ impl DependencyManager {
         let executable_name = dep_type.executable_name();
         let dep_path = self.download_dir.join(executable_name);
 
-        fs::write(&dep_path, bytes).context(format!("Failed to write {} binary", dep_type.name()))?;
-
-        self.set_executable_permissions(&dep_path)?;
+        // Write next to it and rename: an interrupted write never leaves a broken binary, and a
+        // copy that is running right now can still be replaced.
+        let tmp = tempfile::NamedTempFile::new_in(&self.download_dir)
+            .context("Failed to create temp file")?;
+        fs::write(tmp.path(), bytes).context(format!("Failed to write {} binary", dep_type.name()))?;
+        self.set_executable_permissions(tmp.path())?;
+        tmp.persist(&dep_path).context(format!("Failed to replace {} binary", dep_type.name()))?;
 
         info!("Successfully downloaded {} to: {:?}", dep_type.name(), dep_path);
         Ok(dep_path)
@@ -337,6 +398,34 @@ impl DependencyManager {
             _ => Err(anyhow::anyhow!("Unsupported platform: {} {}", os, arch)),
         }
     }
+}
 
+fn is_older_than(path: &Path, max_age: Duration) -> bool {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age > max_age)
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_outdated_files() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        assert!(!is_older_than(file.path(), YT_DLP_RETRY_AGE));
+        let old = std::time::SystemTime::now() - YT_DLP_MAX_AGE - Duration::from_secs(60);
+        file.as_file().set_modified(old).unwrap();
+        assert!(is_older_than(file.path(), YT_DLP_MAX_AGE));
+        assert!(!is_older_than(Path::new("/does/not/exist"), YT_DLP_MAX_AGE));
+    }
+
+    #[test]
+    fn linux_and_mac_get_standalone_yt_dlp() {
+        for (platform, asset) in [("linux-x64", "/yt-dlp_linux"), ("linux-arm64", "/yt-dlp_linux_aarch64"), ("macos-arm64", "/yt-dlp_macos")] {
+            assert!(DependencyType::YtDlp.get_download_url(platform).unwrap().ends_with(asset));
+        }
+    }
 }

@@ -3,6 +3,10 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { VideoInfo, SearchResult } from '../types';
 
+// Errors from Tauri commands are plain strings.
+const errorMessage = (err: unknown, fallback: string): string =>
+  typeof err === 'string' && err ? err : err instanceof Error ? err.message : fallback;
+
 const isYouTubeUrl = (input: string): boolean => {
   return input.includes('youtube.com') || input.includes('youtu.be');
 };
@@ -81,7 +85,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
         setSearchQuery(query);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to search videos');
+      setError(errorMessage(err, 'Failed to search videos'));
       console.error('YouTube search error:', err);
     } finally {
       setIsSearching(false);
@@ -104,7 +108,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
       setSearchResults(prev => [...prev, ...result.videos]);
       setNextPageToken(result.next_page_token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load more videos');
+      setError(errorMessage(err, 'Failed to load more videos'));
       console.error('YouTube load more error:', err);
     } finally {
       setIsSearching(false);
@@ -165,7 +169,7 @@ export const useYouTube = (onSoundAdded?: () => void) => {
 
       console.log('Video downloaded successfully:', result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to download video');
+      setError(errorMessage(err, 'Failed to download video'));
       console.error('Download error:', err);
       
       setDownloadingVideos(prev => {
