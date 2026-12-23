@@ -732,4 +732,29 @@ mod tests {
         assert!(beep_off > 0.01, "the sound never reached the mic");
         assert!(beep_on > beep_off * 0.7, "the sound must not go through isolation ({beep_on} vs {beep_off})");
     }
+
+    /// Records steady tones on their way through the mic, for measuring quality.
+    /// Needs MIDAH_TEST_OUT; MIDAH_TEST_MONO=1 for a mono mic.
+    #[test]
+    #[ignore]
+    fn record_tones_through_the_mic() {
+        let out = std::env::var("MIDAH_TEST_OUT").unwrap();
+        let fake = fake_mic();
+        pactl(&["set-default-source", "fake_mic"]).unwrap();
+        start_with(None, false).unwrap();
+        println!("mode: {:?}", running_mode());
+        let heard = if running_mode() == Some(Mode::Virtual) { SOURCE_NAME } else { "fake_mic" };
+        let dir = tempfile::tempdir().unwrap();
+        for freq in [1000.0, 5000.0, 10000.0] {
+            let wav = dir.path().join("tone.wav");
+            tone_wav(&wav, freq, 6.0);
+            crate::audio::mic::mic_mixer().play("tone", crate::audio::SymphoniaAudioSource::new(wav.to_str().unwrap(), 0.0).unwrap(), 1.0);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            dump(&format!("{out}/tone_{freq}.f32"), &record(heard, 4.0));
+            crate::audio::mic::mic_mixer().stop_all();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        stop();
+        let _ = pactl(&["unload-module", &fake.to_string()]);
+    }
 }

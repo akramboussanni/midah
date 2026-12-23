@@ -3,6 +3,7 @@ pub mod manager;
 pub mod source;
 pub mod commands;
 pub mod mic;
+mod resample;
 pub mod voice;
 #[cfg(target_os = "linux")]
 pub mod outputs;

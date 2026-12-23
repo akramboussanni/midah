@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use once_cell::sync::OnceCell;
-use rodio::source::UniformSourceIterator;
+use rodio::Source;
 use tracing::info;
+
+use super::resample::StereoResampler;
 
 pub const RATE: u32 = micfeed::SAMPLE_RATE;
 const CHANNELS: usize = 2;
@@ -105,9 +107,10 @@ impl MicMixer {
     }
 
     pub fn play(&self, sound_id: &str, source: crate::audio::SymphoniaAudioSource, volume: f32) {
-        let uniform: UniformSourceIterator<_, f32> = UniformSourceIterator::new(source, CHANNELS as u16, RATE);
+        let (channels, rate) = (source.channels(), source.sample_rate());
+        let samples = StereoResampler::new(source, channels, rate, RATE);
         let mut st = self.state.lock().unwrap();
-        st.voices.insert(sound_id.to_string(), Voice { samples: Box::new(uniform), volume });
+        st.voices.insert(sound_id.to_string(), Voice { samples: Box::new(samples), volume });
     }
 
     pub fn stop(&self, sound_id: &str) {
