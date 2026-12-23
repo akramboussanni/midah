@@ -2,8 +2,9 @@
 //! keys and tells Midah when one is pressed (the GlobalShortcuts portal).
 //!
 //! The desktop asks the user to approve each shortcut once and remembers it, with its key, by the
-//! shortcut's id, so every sound keeps one id for good. The key picked in Midah is only the first
-//! suggestion; after that it's changed in the desktop's settings, which tell us the new one.
+//! shortcut's id, so every sound keeps one id for good. The portal has no way to change a key after
+//! that. On KDE Midah asks the shortcut service directly; elsewhere the user changes it in the
+//! desktop's settings. Either way the desktop tells us the key it really uses.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -27,6 +28,8 @@ const APP_ID: &str = "io.github.akramboussanni.midah";
 pub enum Msg {
     /// The hotkeys in Midah changed.
     Changed,
+    /// The user pressed a new key for this binding.
+    Picked(String),
     /// Show the desktop's own page for these shortcuts.
     Configure,
 }
@@ -39,18 +42,80 @@ fn on_kde() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").map_or(false, |d| d.split(':').any(|d| d == "KDE"))
 }
 
+const KDE: &str = "org.kde.kglobalaccel";
+
+async fn kde_call<B>(bus: &zbus::Connection, method: &str, body: &B) -> zbus::Result<zbus::Message>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    bus.call_method(Some(KDE), "/kglobalaccel", Some("org.kde.KGlobalAccel"), method, body).await
+}
+
 /// KDE keeps (and may keep blocking) shortcuts Midah no longer asks for. Take ours out, so a
 /// hotkey that was cleared and set again is asked for afresh.
 async fn forget_removed(bus: &zbus::Connection, want: &[Wanted]) -> zbus::Result<()> {
-    const SERVICE: Option<&str> = Some("org.kde.kglobalaccel");
-    let reply = bus.call_method(SERVICE, "/kglobalaccel", Some("org.kde.KGlobalAccel"), "getComponent", &(APP_ID,)).await?;
+    let reply = kde_call(bus, "getComponent", &(APP_ID,)).await?;
     let path: zbus::zvariant::OwnedObjectPath = reply.body().deserialize()?;
-    let reply = bus.call_method(SERVICE, &path, Some("org.kde.kglobalaccel.Component"), "shortcutNames", &()).await?;
+    let reply = bus.call_method(Some(KDE), &path, Some("org.kde.kglobalaccel.Component"), "shortcutNames", &()).await?;
     let names: Vec<String> = reply.body().deserialize()?;
     for name in names.iter().filter(|n| !want.iter().any(|w| &w.id == *n)) {
-        bus.call_method(SERVICE, "/kglobalaccel", Some("org.kde.KGlobalAccel"), "unregister", &(APP_ID, name)).await?;
+        kde_call(bus, "unregister", &(APP_ID, name)).await?;
     }
     Ok(())
+}
+
+/// Gives an approved shortcut another key. Err holds what to tell the user.
+async fn kde_set_key(bus: &zbus::Connection, w: &Wanted, key: i32) -> zbus::Result<Result<(), String>> {
+    // Unique and friendly name, the same for its app, the same for its context, keys, default keys.
+    type Owner = (String, String, String, String, String, String, Vec<i32>, Vec<i32>);
+    // KDE silently drops a key that's taken, which would leave the hotkey without one.
+    let owners: Vec<Owner> = kde_call(bus, "getGlobalShortcutsByKey", &(key,)).await?.body().deserialize()?;
+    if let Some(o) = owners.iter().find(|o| !(o.0 == w.id && o.2 == APP_ID)) {
+        let app = if o.2 == APP_ID { String::new() } else { format!(" ({})", o.3) };
+        return Ok(Err(format!("That key is already used for \"{}\"{app}", o.1)));
+    }
+    kde_call(bus, "setForeignShortcut", &(vec![APP_ID, &w.id, "Midah", &w.description], vec![key])).await?;
+    Ok(Ok(()))
+}
+
+/// A key as Qt numbers them, for KDE.
+fn qt_key(key: &str, m: &Modifiers) -> Option<i32> {
+    let trigger = trigger(key, m, true)?;
+    let mut code = 0;
+    let mut rest = trigger.as_str();
+    for (part, bit) in [("CTRL+", 0x0400_0000), ("ALT+", 0x0800_0000), ("SHIFT+", 0x0200_0000), ("LOGO+", 0x1000_0000), ("NUM+", 0x2000_0000)] {
+        if let Some(r) = rest.strip_prefix(part) {
+            code |= bit;
+            rest = r;
+        }
+    }
+    let key = match rest {
+        "space" => 0x20,
+        "Escape" => 0x0100_0000,
+        "Tab" => 0x0100_0001,
+        "BackSpace" => 0x0100_0003,
+        "Return" => 0x0100_0004,
+        "Insert" => 0x0100_0006,
+        "Delete" => 0x0100_0007,
+        "Pause" => 0x0100_0008,
+        "Print" => 0x0100_0009,
+        "Home" => 0x0100_0010,
+        "End" => 0x0100_0011,
+        "Left" => 0x0100_0012,
+        "Up" => 0x0100_0013,
+        "Right" => 0x0100_0014,
+        "Down" => 0x0100_0015,
+        "Page_Up" => 0x0100_0016,
+        "Page_Down" => 0x0100_0017,
+        "Scroll_Lock" => 0x0100_0026,
+        k if k.len() == 1 => k.to_ascii_uppercase().as_bytes()[0] as i32,
+        k if k.starts_with('U') => {
+            let c = char::from_u32(u32::from_str_radix(&k[1..], 16).ok()?)?;
+            c.to_uppercase().next()? as i32
+        }
+        k => 0x0100_002F + k.strip_prefix('F')?.parse::<i32>().ok()?,
+    };
+    Some(code | key)
 }
 
 /// A trigger in the form portals take, like "CTRL+ALT+a" (XKB key names).
@@ -260,6 +325,7 @@ async fn run(app: &AppHandle, manager: &HotkeyManager, mut rx: UnboundedReceiver
     publish(app, manager, |s| {
         s.backend = "portal".into();
         s.can_configure = version >= 2;
+        s.can_set = on_kde();
     });
 
     let mut session: Option<Session<'_, GlobalShortcuts<'_>>> = None;
@@ -302,12 +368,42 @@ async fn run(app: &AppHandle, manager: &HotkeyManager, mut rx: UnboundedReceiver
                 s.waiting = false;
                 s.error = error;
                 s.triggers = map;
+                s.rejected.clear();
             });
         }
         tokio::select! {
             msg = rx.recv() => match msg {
                 // A change often comes as remove + add; take them as one.
                 Some(Msg::Changed) => tokio::time::sleep(Duration::from_millis(150)).await,
+                Some(Msg::Picked(id)) => {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    let want = wanted(manager.get_bindings());
+                    // A new one, or one the user hasn't approved: that takes asking, above.
+                    let approved = manager.update_status(|_| {}).triggers.get(&id).map_or(false, |t| !t.is_empty());
+                    let known = bound.iter().any(|w| w.id == id);
+                    if known && !approved {
+                        bound.retain(|w| w.id != id);
+                        if on_kde() {
+                            let _ = forget_removed(portal.connection(), &bound).await;
+                        }
+                    } else if let Some(w) = want.iter().find(|w| known && on_kde() && w.id == id) {
+                        let picked = manager.get_bindings().into_iter().find(|b| b.id == id);
+                        let problem = match picked.and_then(|b| qt_key(&b.key, &b.modifiers)) {
+                            None => Some("That key can't be used as a hotkey".to_string()),
+                            Some(key) => match kde_set_key(portal.connection(), w, key).await {
+                                Ok(r) => r.err(),
+                                Err(e) => Some(format!("Couldn't change the key: {e}")),
+                            },
+                        };
+                        info!("Changed the key for {}: {}", w.description, problem.as_deref().unwrap_or("ok"));
+                        publish(app, manager, |s| {
+                            s.rejected.clear();
+                            if let Some(p) = problem {
+                                s.rejected.insert(id, p);
+                            }
+                        });
+                    }
+                }
                 Some(Msg::Configure) => {
                     if let Some(s) = &session {
                         let options: HashMap<&str, Value<'_>> = HashMap::new();
@@ -335,6 +431,23 @@ async fn run(app: &AppHandle, manager: &HotkeyManager, mut rx: UnboundedReceiver
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_keys_the_way_qt_does() {
+        let none = Modifiers::default();
+        let ctrl = Modifiers { ctrl: true, ..none };
+        let shift = Modifiers { shift: true, ..none };
+        assert_eq!(qt_key("K", &Modifiers { alt: true, ..ctrl }), Some(0x0C00_004B));
+        assert_eq!(qt_key("1", &ctrl), Some(0x0400_0031));
+        assert_eq!(qt_key("!", &shift), Some(0x21));
+        assert_eq!(qt_key("A", &shift), Some(0x0200_0041));
+        assert_eq!(qt_key("Num1", &none), Some(0x2000_0031));
+        assert_eq!(qt_key("F1", &none), Some(0x0100_0030));
+        assert_eq!(qt_key("F12", &none), Some(0x0100_003B));
+        assert_eq!(qt_key("U", &none), Some(0x55));
+        assert_eq!(qt_key("é", &none), Some(0xC9));
+        assert_eq!(qt_key("Dead", &none), None);
+    }
 
     #[test]
     fn names_keys_the_way_portals_expect() {

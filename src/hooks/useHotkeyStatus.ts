@@ -18,12 +18,20 @@ export const useHotkeyStatus = () => {
   const shown = (bindingId: string, hotkey?: Hotkey): Hotkey | undefined => {
     const trigger = status?.backend === 'portal' && !status.waiting ? status.triggers[bindingId] : undefined;
     if (!hotkey || trigger === undefined) return hotkey;
-    return { key: trigger, modifiers: { ctrl: false, alt: false, shift: false, meta: false }, system: true };
+    return {
+      key: trigger,
+      modifiers: { ctrl: false, alt: false, shift: false, meta: false },
+      system: true,
+      locked: !status?.canSet,
+      problem: status?.rejected[bindingId],
+    };
   };
 
   /** What to say under a hotkey, if anything. `hotkey` is what `shown` returned. */
   const note = (hotkey?: Hotkey): string | null => {
     if (!hotkey?.system) return null;
+    if (hotkey.problem) return hotkey.problem;
+    if (!hotkey.key && !hotkey.locked) return 'Not active. Click and press a key';
     if (!hotkey.key) return status?.canConfigure ? 'Not active. Click to pick a key in your system settings' : "Not active. Pick a key in your desktop's shortcut settings";
     if (!hotkey.key.includes('+') && !/^F\d+$/.test(hotkey.key)) return "This key won't do anything else while Midah is open";
     return null;

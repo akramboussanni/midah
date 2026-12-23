@@ -64,6 +64,10 @@ pub struct HotkeyStatus {
     /// Portal: the key the desktop uses per binding id; empty when it isn't active.
     pub triggers: HashMap<String, String>,
     pub can_configure: bool,
+    /// Midah can change the key itself; otherwise it's done in the desktop's settings.
+    pub can_set: bool,
+    /// Why the last key picked for a binding wasn't taken.
+    pub rejected: HashMap<String, String>,
 }
 
 /// One spelling per key: the UI says "Enter" and " ", rdev's names here are "ENTER" and "SPACE".
@@ -137,7 +141,10 @@ impl HotkeyManager {
             }
             key_map.insert((normalize_key(&key), modifiers), id.clone());
         }
-        self.changed();
+        #[cfg(target_os = "linux")]
+        if let Some(tx) = self.portal.get() {
+            let _ = tx.send(crate::external::shortcuts_portal::Msg::Picked(id.clone()));
+        }
 
         if persist {
             if let HotkeyAction::PlaySound { sound_id: _ } = action {
@@ -341,7 +348,7 @@ pub async fn register_global_stop_hotkey(_app: tauri::AppHandle, key: String, mo
     
     if let Some(manager) = HOTKEY_MANAGER.get() {
         let binding_id = "global_stop";
-        let _ = manager.remove_binding(binding_id);
+        // Replaces the old one. Removing it first would make the desktop ask for approval again.
         let _ = database::remove_hotkey_binding(binding_id);
         manager.add_binding(key.clone(), modifiers, HotkeyAction::StopAllSounds, Some(binding_id.to_string())).map_err(|e| e.to_string())?;
         

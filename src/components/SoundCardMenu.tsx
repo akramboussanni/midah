@@ -386,6 +386,7 @@ export const SoundCardMenu: React.FC<SoundCardMenuProps> = ({
       {showHotkeyInput && (
         <div className="px-4 py-2">
           <HotkeyInput value={sound.hotkey?.system ? sound.hotkey : hotkey} onChange={handleHotkeyChange} />
+          {sound.hotkey?.problem && <p role="alert" className="mt-1 text-xs text-danger-text">{sound.hotkey.problem}</p>}
         </div>
       )}
 

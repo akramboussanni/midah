@@ -524,7 +524,7 @@ function App() {
                           ) : hotkeyStatus.waiting ? (
                             <p role="status">Approve the new hotkeys in the window your desktop opened.</p>
                           ) : (
-                            <p className="text-dim">Hotkeys work in every app and game. Approve each one once. To change its key later, {hotkeyStatus.canConfigure ? 'click it' : "use your desktop's shortcut settings"}.</p>
+                            <p className="text-dim">Hotkeys work in every app and game. Approve each one once. {hotkeyStatus.canSet ? 'To change a key, click it and press the new one.' : hotkeyStatus.canConfigure ? 'To change a key, click it.' : "To change a key, use your desktop's shortcut settings."}</p>
                           )}
                         </div>
                       )}

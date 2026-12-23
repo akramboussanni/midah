@@ -8,8 +8,12 @@ export interface Modifiers {
 export interface Hotkey {
   key: string;
   modifiers: Modifiers;
-  /** The desktop owns this hotkey and its key is changed there; `key` is its own name for it. */
+  /** The desktop owns this hotkey; `key` is its own name for the whole combination. */
   system?: boolean;
+  /** Midah can't change the key itself, only open the desktop's settings. */
+  locked?: boolean;
+  /** Why the last key picked wasn't taken. */
+  problem?: string;
 }
 
 export interface Sound {
@@ -107,4 +111,7 @@ export interface HotkeyStatus {
   /** Key in use per binding id, as the desktop names it; empty when the hotkey isn't active. */
   triggers: Record<string, string>;
   canConfigure: boolean;
+  /** Midah can change keys itself. */
+  canSet: boolean;
+  rejected: Record<string, string>;
 }

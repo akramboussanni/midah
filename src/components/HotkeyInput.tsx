@@ -55,7 +55,7 @@ export const HotkeyInput: React.FC<HotkeyInputProps> = ({ value, onChange }) => 
     onChange(newHotkey);
   };
 
-  if (value?.system) {
+  if (value?.locked) {
     return (
       <button
         type="button"
