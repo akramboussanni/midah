@@ -1,12 +1,16 @@
-import { Play, Square, Headphones, Clock } from 'lucide-react';
-import { WaveformAnimation } from './WaveformAnimation';
+import { useEffect, useState } from 'react';
+import { Headphones } from 'lucide-react';
+import { PlayButton } from './PlayButton';
 import { SoundMenuButton } from './SoundMenuButton';
 import { PlaybackProgress } from './PlaybackProgress';
 import { Sound, Hotkey } from '../types';
+import { formatTime, hotkeyToString } from '../format';
 
 interface SoundListItemProps {
   sound: Sound;
   isPlaying: boolean;
+  pausedAt?: number;
+  onPauseChange: (id: string, paused: boolean) => void;
   isPlayingLocalOnly: boolean;
   onPlay: (soundId: string, localOnly?: boolean) => void;
   onStop: (soundId: string) => void;
@@ -22,26 +26,11 @@ interface SoundListItemProps {
   getPlaybackPosition?: (soundId: string) => Promise<number | null>;
 }
 
-const formatTime = (seconds: number): string => {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-};
-
-function hotkeyToString(hotkey?: Hotkey): string {
-  if (!hotkey) return '';
-  const mods = [];
-  if (hotkey.modifiers.ctrl) mods.push('Ctrl');
-  if (hotkey.modifiers.alt) mods.push('Alt');
-  if (hotkey.modifiers.shift) mods.push('Shift');
-  if (hotkey.modifiers.meta) mods.push('Meta');
-  if (hotkey.key) mods.push(hotkey.key);
-  return mods.join('+');
-}
-
 export const SoundListItem = ({
   sound,
   isPlaying,
+  pausedAt,
+  onPauseChange,
   isPlayingLocalOnly,
   onPlay,
   onStop,
@@ -56,27 +45,25 @@ export const SoundListItem = ({
   onSeek,
   getPlaybackPosition,
 }: SoundListItemProps) => {
+  const [currentTime, setCurrentTime] = useState(0);
+
+  useEffect(() => {
+    if (!isPlaying) setCurrentTime(0);
+  }, [isPlaying]);
+
+  const paused = pausedAt !== undefined;
   const duration = sound.duration || 0;
   const displayName = sound.display_name || sound.name;
   const categories = sound.categories?.join(', ') || sound.category || 'Uncategorized';
 
   return (
     <div
-      className="bg-sunken border border-line rounded-lg p-4 transition-colors duration-200"
+      className="relative px-4 py-3"
     >
       <div className="flex items-center gap-4">
-        <button
-          onClick={() => isPlaying ? onStop(sound.id) : onPlay(sound.id)}
-          className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
-        >
-          {isPlaying ? (
-            <Square className="h-4 w-4 text-fg" />
-          ) : (
-            <Play className="h-4 w-4 text-dim" />
-          )}
-        </button>
-
-        <WaveformAnimation isPlaying={isPlaying} size="small" />
+        <PlayButton isPlaying={isPlaying} paused={paused} name={displayName}
+          onClick={() => isPlaying || paused ? onPauseChange(sound.id, isPlaying) : onPlay(sound.id)}
+          onStop={() => onStop(sound.id)} />
 
         <div className="flex-1 min-w-0 flex items-center gap-4">
           <div className="flex-1 min-w-0">
@@ -102,28 +89,19 @@ export const SoundListItem = ({
             </div>
           </div>
 
-          {!isPlaying && (
-            <div className="min-w-0 hidden md:block w-32">
-              <span className="text-xs text-dim truncate block max-w-full" title={categories}>
-                {categories}
-              </span>
-            </div>
-          )}
+          <div className="min-w-0 hidden md:block w-32">
+            <span className="text-xs text-dim truncate block max-w-full" title={categories}>
+              {categories}
+            </span>
+          </div>
 
-          {!isPlaying && (
-            <div className="min-w-0 hidden md:block w-20">
-              {duration > 0 && (
-                <div className="flex items-center gap-1 text-xs text-dim">
-                  <Clock className="h-3 w-3" />
-                  <span>{formatTime(duration)}</span>
-                </div>
-              )}
-            </div>
-          )}
+          <div className="min-w-0 hidden md:block w-20 text-xs text-dim">
+            {duration > 0 && (isPlaying || paused ? `${formatTime(pausedAt ?? currentTime)} / ${formatTime(duration)}` : formatTime(duration))}
+          </div>
 
           <div className="min-w-0 hidden md:block w-24">
-            {!isPlaying && sound.hotkey && (
-              <span className="bg-control px-2 py-1 rounded text-xs border border-line text-dim">
+            {sound.hotkey && (
+              <span className="block truncate text-xs text-fg">
                 {hotkeyToString(sound.hotkey)}
               </span>
             )}
@@ -145,15 +123,20 @@ export const SoundListItem = ({
         </div>
       </div>
 
-      {isPlaying && duration > 0 && (
-        <div className="mt-3">
-                     <PlaybackProgress
-             soundId={sound.id}
-             duration={duration}
-             onSeek={onSeek ? (newTime: number) => onSeek(sound.id, newTime) : undefined}
-             getPlaybackPosition={getPlaybackPosition}
-             isPlaying={isPlaying}
-           />
+      {(isPlaying || paused) && duration > 0 && (
+        // Over the row's bottom edge, so the row keeps its size while playing.
+        <div className="absolute inset-x-0 -bottom-1.5 z-10">
+          <PlaybackProgress
+            bare
+            currentTime={pausedAt ?? currentTime}
+            soundId={sound.id}
+            duration={duration}
+            disabled={paused}
+            onTime={setCurrentTime}
+            onSeek={onSeek ? (newTime: number) => onSeek(sound.id, newTime) : undefined}
+            getPlaybackPosition={getPlaybackPosition}
+            isPlaying={isPlaying}
+          />
         </div>
       )}
     </div>

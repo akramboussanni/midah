@@ -2,11 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { VoiceStatus } from '../types';
-import { Switch } from './Settings';
+import { MicTest } from './MicTest';
+import { Select } from './Select';
+import { Group, Row } from './Settings';
+import { Check, FolderOpen } from 'lucide-react';
+
+const models = [
+  { value: 'dpdfnet2', label: 'DPDFNet2 HR', hint: 'Recommended · Lower CPU use than DPDFNet8', size: '11 MB' },
+  { value: 'dpdfnet8', label: 'DPDFNet8 HR', hint: 'Stronger suppression · Higher CPU use', size: '15 MB' },
+  { value: 'deepfilter', label: 'DeepFilterNet3', hint: 'Lower delay', size: '53 MB' },
+  { value: 'voxlock', label: 'VoxLock', hint: 'Voice isolation', size: '80 MB' },
+];
 
 interface Props {
   /** Sounds reach a microphone; without that there's nothing to clean up. */
   micActive: boolean;
+  settings?: boolean;
   /** Windows: re-run setup on the mic, which installs the newer effect. */
   onUpdateEffect?: () => void;
   busy: boolean;
@@ -19,160 +30,219 @@ const VoiceIcon = ({ off, className }: { off: boolean; className?: string }) => 
   </svg>
 );
 
-/** Shown beside the icon, only while something is happening or needs the user. */
-const badge = (s: VoiceStatus): string | null => {
-  if (!s.enabled) return null;
-  switch (s.state) {
-    case 'downloading':
-      return `Downloading ${Math.round((s.progress ?? 0) * 100)}%`;
-    case 'loading':
-      return 'Starting…';
-    case 'learning':
-      return s.message ? "Can't hear you" : 'Say something…';
-    case 'unsupported':
-      return 'Needs an update';
-    case 'error':
-      return 'Not working';
-    default:
-      return null;
-  }
-};
+type Mode = 'Off' | VoiceStatus['strength'] | 'Voice isolation';
+const levels: Mode[] = ['Off', 'Light', 'Balanced', 'Strong'];
+const isolation: Mode[] = ['Off', 'Voice isolation'];
+const mb = (bytes: number) => (bytes / 1048576).toFixed(1) + ' MB';
 
-/** What's going on right now, and what to do about it. */
-const now = (s: VoiceStatus): { title: string; text: string } => {
-  if (!s.enabled) {
-    return {
-      title: "It's off",
-      text: 'Turn it on, then talk for about 3 seconds so it learns your voice. The first time, it also downloads about 80 MB.',
-    };
-  }
+function activity(s: VoiceStatus) {
   switch (s.state) {
-    case 'downloading':
-      return { title: 'Downloading, about 80 MB', text: "This happens once. Your mic works as usual, but isn't filtered yet." };
-    case 'loading':
-      return { title: 'Starting', text: "Your mic works as usual, but isn't filtered yet." };
-    case 'learning':
-      if (s.message) {
-        return {
-          title: "Midah can't hear you",
-          text: "Talk at your normal volume. If you already are, check that your mic isn't muted, that it's turned up, and that the right one is picked in Settings. Your mic isn't filtered yet.",
-        };
-      }
-      return {
-        title: 'Say something for about 3 seconds',
-        text: "It keeps the first voice it hears, so make sure nobody else is talking. Your mic isn't filtered until then.",
-      };
-    case 'waiting':
-      return { title: 'Ready', text: 'It starts when an app, like Discord, uses your mic.' };
-    case 'unsupported':
-      return { title: 'Your mic needs an update', text: "Midah's part of this mic is too old for this. Your mic isn't filtered." };
-    case 'error':
-      return { title: "It's not working, so your mic isn't filtered", text: s.message ?? 'Turn it off and on to try again.' };
-    default:
-      return {
-        title: "It's on and knows your voice",
-        text: 'If people say you cut out, it may have learned someone else. Teach it your voice again.',
-      };
+    case 'connecting': return 'Connecting mic…';
+    case 'downloading': return s.progress == null ? 'Downloading…' : `Downloading ${Math.round(s.progress * 100)}%`;
+    case 'verifying': return 'Checking file…';
+    case 'loading': return 'Loading model…';
+    case 'learning': return s.message ? 'No voice detected' : 'Learning voice…';
+    case 'waiting': return 'Waiting for mic';
+    case 'unsupported': return 'Update needed';
+    case 'error': return 'Setup failed';
+    default: return null;
   }
-};
+}
 
-export const VoiceIsolation = ({ micActive, onUpdateEffect, busy }: Props) => {
+function useVoiceStatus() {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [open, setOpen] = useState(false);
-  const hide = useRef<number>();
-
+  const [error, setError] = useState('');
   useEffect(() => {
-    invoke<VoiceStatus>('get_voice_status').then(setStatus).catch(() => {});
-    const un = listen<VoiceStatus>('voice-status', e => setStatus(e.payload));
-    return () => {
-      un.then(f => f());
-    };
+    let active = true;
+    const un = listen<VoiceStatus>('voice-status', e => { if (active) setStatus(e.payload); });
+    invoke<VoiceStatus>('get_voice_status').then(s => {
+      if (active) setStatus(prev => prev ?? s);
+    }).catch(e => setError(String(e)));
+    return () => { active = false; un.then(f => f()); };
   }, []);
 
-  if (!status) return null;
+  return { status, setStatus, error, setError };
+}
 
-  const toggle = async () => {
-    const enabled = !status.enabled;
-    setSaving(true);
-    setOpen(true);
+export const VoiceIsolation = ({ micActive, onUpdateEffect, busy, settings = false }: Props) => {
+  const { status, setStatus, error, setError } = useVoiceStatus();
+  const [pending, setPending] = useState<Mode | null>(null);
+  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  // Reconcile an event that arrived before the command response or listener.
+  useEffect(() => {
+    if (status && !['connecting', 'loading', 'downloading', 'verifying', 'learning', 'waiting'].includes(status.state) && !open) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      invoke<VoiceStatus>('get_voice_status').then(s => {
+        if (active) setStatus(s);
+      }).catch(e => setError(String(e)));
+    }, 1000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [status?.state, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: MouseEvent) => {
+      if (!panel.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
+    };
+    document.addEventListener('mousedown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('mousedown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+
+  if (!status) return error ? <span className="text-xs text-danger-text">Mic status unavailable</span> : null;
+  const deep = status.noiseModel !== 'voxlock';
+  const selected = models.find(m => m.value === status.noiseModel) ?? models[3];
+  const model = selected.label;
+  const choices = deep ? levels : isolation;
+  const mode: Mode = !status.enabled ? 'Off' : deep ? status.strength : 'Voice isolation';
+  const failed = ['unsupported', 'error'].includes(status.state);
+  const transferring = ['downloading', 'verifying'].includes(status.state);
+  const label = pending ? (pending === 'Off' ? 'Restoring mic…' : 'Connecting mic…')
+    : !micActive ? 'Off' : activity(status) ?? mode;
+  const descriptions: Record<Mode, string> = {
+    Off: 'Unfiltered mic. Lowest delay.',
+    Light: 'Keep more of the room sound.',
+    Balanced: 'Reduce everyday background noise.',
+    Strong: 'Maximum reduction for typing and loud clicks.',
+    'Voice isolation': 'Keep your voice and reduce other speakers.',
+  };
+  const configure = async (choice: Mode) => {
+    if (pending || (choice === mode && !failed)) return;
+    setPending(choice);
+    setError('');
     try {
-      setStatus(await invoke<VoiceStatus>('set_voice_isolation', { enabled }));
+      await invoke('set_voice_isolation', {
+        enabled: choice !== 'Off',
+        strength: deep && choice !== 'Off' ? choice : null,
+      });
+      setStatus(await invoke<VoiceStatus>('get_voice_status'));
     } catch (e) {
-      setStatus({ ...status, enabled, state: 'error', message: String(e) });
-    } finally {
-      setSaving(false);
-    }
+      setError(String(e));
+      await invoke<VoiceStatus>('get_voice_status').then(setStatus).catch(() => {});
+    } finally { setPending(null); }
   };
 
-  const on = status.enabled;
-  const failed = on && ['error', 'unsupported'].includes(status.state);
-  const label = badge(status);
-  const info = now(status);
-  const usable = micActive || on;
+  const chooseModel = async (value: string) => {
+    if (busy || pending) return;
+    setPending(mode);
+    setError('');
+    try {
+      setStatus(await invoke<VoiceStatus>('set_noise_model', { model: value }));
+    } catch (e) {
+      setError(String(e));
+    } finally { setPending(null); }
+  };
 
-  // A short delay, so the pointer can cross into the panel to use its button.
-  const show = () => {
-    window.clearTimeout(hide.current);
-    setOpen(true);
-  };
-  const leave = () => {
-    hide.current = window.setTimeout(() => setOpen(false), 150);
-  };
+  if (settings) return (
+    <Group title="Noise suppression">
+      <Row label="Model" hint={selected.hint}>
+        {status.noiseSupported ? (
+          <Select label="Noise suppression model" value={status.noiseModel} onChange={chooseModel}
+            options={models} />
+        ) : <span className="text-sm">{model}</span>}
+      </Row>
+      <Row label={deep ? 'Suppression strength' : 'Voice isolation'} hint={descriptions[mode]}>
+        <Select label={deep ? 'Suppression strength' : 'Voice isolation'} value={mode}
+          options={choices.filter(choice => micActive || choice === 'Off' || choice === mode)
+            .map(value => ({ value, label: value === 'Voice isolation' ? 'On' : value }))}
+          onChange={value => { if (!busy) configure(value as Mode); }} />
+      </Row>
+          {(!micActive || pending || activity(status) || error || mode === 'Voice isolation') && (
+            <div className="space-y-2 px-4 py-3 text-sm" role="status">
+              {error && <p className="break-words text-danger-text">{error}</p>}
+              {!micActive ? <p>Enable “Play sounds into your mic” in Settings → Devices.</p>
+                : pending ? <p>{label}</p>
+                : transferring ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{label}</span>
+                      <button className="underline" onClick={() => configure('Off')}>Cancel</button>
+                    </div>
+                    <p className="break-all text-dim">{status.file}</p>
+                    <div className="h-1 overflow-hidden rounded bg-control-hover">
+                      <div className="h-full bg-fg" style={{ width: `${(status.progress ?? 0) * 100}%` }} />
+                    </div>
+                    <p className="tabular-nums text-dim">{mb(status.received)}{status.size ? ' / ' + mb(status.size) : ' received'}</p>
+                  </>
+                ) : failed ? (
+                  <>
+                    <p className="break-words text-danger-text">{status.message || 'Your microphone effect needs an update.'}</p>
+                    {status.state === 'unsupported' && onUpdateEffect
+                      ? <button disabled={busy} className="underline" onClick={onUpdateEffect}>Update mic effect</button>
+                      : <button className="underline" onClick={() => configure(mode)}>Try again</button>}
+                  </>
+                ) : status.state === 'learning' ? (
+                  <p>{status.message ? 'No voice detected. Check your input in Settings.' : 'Speak alone for three seconds. Midah saves a voice sample on this device.'}</p>
+                ) : status.state === 'waiting' ? <p>Waiting for an app to use your mic.</p>
+                : status.state === 'connecting' ? <p>Waiting for audio from the selected mic.</p>
+                : status.state === 'loading' ? <p>Loading the voice model from disk…</p>
+                : mode === 'Voice isolation' && <button className="underline" onClick={() => invoke('relearn_voice').catch(e => setError(String(e)))}>Learn my voice again</button>}
+            </div>
+          )}
+      <MicTest key={`${model}-${mode}-${status.state}-${micActive}-${busy}`}
+        filter={deep ? `${model} · ${mode}` : model}
+        disabledReason={!micActive || busy ? 'Enable your mic above to test it.'
+          : mode === 'Off' ? 'Turn on suppression to compare original and filtered audio.'
+          : status.state !== 'on' ? 'Available when the filter is ready.' : ''} />
+      {!deep && (
+        <Row label="Voice sample" hint={status.learned ? 'Saved on this device · voice_sample.f32' : 'Speak alone for three seconds to teach VoxLock your voice.'}>
+          <span className="text-sm text-dim">{status.learned ? 'Saved' : 'Not learned'}</span>
+        </Row>
+      )}
+      <Row label="Model files" hint={model}>
+        <span className="text-sm text-dim">
+          {transferring ? activity(status) : (deep ? status.filterReady : status.installed) ? 'Installed' : selected.size + (status.noiseModel.startsWith('dpdfnet') ? ' + runtime if needed' : ' on first use')}
+        </span>
+      </Row>
+      <Row label="Download folder" hint={<span className="select-text break-all">{status.folder}</span>}>
+        <button className="btn flex items-center gap-2" onClick={() => {
+          setError('');
+          invoke('open_voice_folder').catch(e => setError(String(e)));
+        }}>
+          <FolderOpen size={15} /> Open folder
+        </button>
+      </Row>
+    </Group>
+  );
 
   return (
-    <div className="relative flex items-center gap-2" onMouseEnter={show} onMouseLeave={leave} onFocus={show} onBlur={leave}>
-      {label && <span role="status" className={`text-xs ${failed ? 'text-danger-text' : 'text-fg'}`}>{label}</span>}
-      <button
-        type="button"
-        aria-label={`Noise suppression, ${on ? 'on' : 'off'}`}
-        aria-pressed={on}
-        aria-describedby={open ? 'noise-suppression-info' : undefined}
-        aria-disabled={saving || !usable}
-        onClick={() => !saving && usable && toggle()}
+    <div ref={panel} className="relative flex items-center gap-2">
+      {(pending || (micActive && activity(status)) || error) && (
+        <span role="status" className={`text-xs ${failed || error ? 'text-danger-text' : 'text-dim'}`}>
+          {error || failed ? 'Check Devices' : label}
+        </span>
+      )}
+      <button ref={trigger} aria-expanded={open} aria-controls="noise-options"
+        title={`${model} · ${label}`} aria-label={`Microphone mode, ${label}`}
+        onClick={() => setOpen(v => !v)}
         className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-          failed ? 'bg-control text-danger-text' : on ? 'bg-fg text-page' : 'bg-control text-dim hover:text-fg'
-        } ${usable ? '' : 'opacity-50'}`}
-      >
-        <VoiceIcon off={!on} className="h-4 w-4" />
+          failed || error ? 'bg-control text-danger-text' : status.enabled && micActive
+            ? 'bg-fg text-page hover:bg-dim' : 'bg-control text-dim hover:text-fg'
+        }`}>
+        <VoiceIcon off={!status.enabled || !micActive} className="h-4 w-4" />
       </button>
       {open && (
-        <div id="noise-suppression-info" className="popup absolute right-0 top-full z-50 mt-2 w-80 text-sm">
-          <div className="space-y-1 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="font-medium">Noise suppression</p>
-              <Switch label="Noise suppression" checked={on} disabled={saving || !usable} onChange={toggle} />
-            </div>
-            <p className="text-dim">
-              People hear only your voice. Your keyboard, background noise and anyone near you are removed from your mic. Your sounds still play in full.
-            </p>
-          </div>
-          <div className="space-y-2 border-t border-line p-4">
-            {usable ? (
-              <>
-                <p className={failed ? 'text-danger-text' : 'text-fg'}>{info.title}</p>
-                {on && status.state === 'downloading' && (
-                  <div className="h-1 overflow-hidden rounded bg-control-hover">
-                    <div className="h-full bg-fg transition-all" style={{ width: `${Math.round((status.progress ?? 0) * 100)}%` }} />
-                  </div>
-                )}
-                <p className="break-words text-dim">{info.text}</p>
-                {on && status.state === 'on' && (
-                  <button onClick={() => invoke('relearn_voice').catch(() => {})} className="btn w-full">Teach it my voice again</button>
-                )}
-                {on && status.state === 'unsupported' && onUpdateEffect && (
-                  <button disabled={busy} onClick={onUpdateEffect} className="btn btn-light w-full">{busy ? 'Updating…' : 'Update'}</button>
-                )}
-              </>
-            ) : (
-              <p>Turn on "Play sounds into your mic" in Settings first.</p>
-            )}
-          </div>
-          {on && !failed && (
-            <p className="border-t border-line p-4 text-xs text-dim">
-              Using Discord? Turn off its own noise suppression, or it will cut into your sounds.
-            </p>
-          )}
+        <div id="noise-options" role="group" aria-label={model} className="popup absolute left-1/2 top-full z-50 mt-2 w-56 -translate-x-1/2 py-1 text-sm">
+          {choices.map(choice => (
+            <button key={choice} aria-pressed={mode === choice}
+              disabled={busy || !!pending || (!micActive && choice !== 'Off')}
+              title={!micActive ? 'Enable your microphone in Settings → Devices' : undefined}
+              onClick={() => { setOpen(false); configure(choice); }}
+              className="flex h-9 w-full items-center justify-between px-4 hover:bg-control disabled:opacity-50">
+              {choice}
+              {mode === choice && <Check size={16} />}
+            </button>
+          ))}
         </div>
       )}
     </div>

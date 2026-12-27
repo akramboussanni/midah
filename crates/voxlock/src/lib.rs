@@ -8,6 +8,8 @@
 //!
 //! The model works at 16 kHz mono. [`Isolator`] wraps it for a 48 kHz microphone.
 
+#[cfg(target_os = "linux")]
+pub mod dpdf;
 mod resample;
 
 pub use resample::{Down3, Up3};

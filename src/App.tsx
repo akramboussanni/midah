@@ -5,6 +5,7 @@ import { useAudio } from './hooks/useAudio';
 import { useSounds } from './hooks/useSounds';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useHotkeyStatus } from './hooks/useHotkeyStatus';
+import { useSoundsMuted } from './hooks/useSoundsMuted';
 import { useViewPreference } from './hooks/useViewPreference';
 import { Header } from './components/Header';
 import { Navigation } from './components/Navigation';
@@ -19,6 +20,7 @@ import { HotkeyInput } from './components/HotkeyInput';
 import { Group, Row, Switch, VolumeRow } from './components/Settings';
 import { listen } from '@tauri-apps/api/event';
 import { PlayingDrawer } from './components/PlayingDrawer';
+import { VoiceIsolation } from './components/VoiceIsolation';
 import { MicSettings } from './components/MicSettings';
 import { Select } from './components/Select';
 
@@ -35,6 +37,7 @@ function App() {
   const [showHelpDialog, setShowHelpDialog] = useState(false);
   const [isPlayingDrawerOpen, setIsPlayingDrawerOpen] = useState(false);
   const [ytDlpUpdate, setYtDlpUpdate] = useState<{ busy: boolean; error?: boolean; text?: string }>({ busy: false });
+  const { muted: soundsMuted, error: unmuteError, unmute: unmuteSounds } = useSoundsMuted();
   const { view: currentView, updateView: setCurrentView, isLoading: viewLoading } = useViewPreference();
 
   const {
@@ -43,6 +46,8 @@ function App() {
     virtualVolume,
     outputVolume,
     playingSounds,
+    pausedSounds,
+    setSoundPaused,
     localOnlySounds,
     handlePlaySound,
     handleStopSound,
@@ -88,7 +93,7 @@ function App() {
   const {
     loading: hotkeysLoading,
     error: hotkeysError,
-    getGlobalStopHotkey,
+    hotkeyBindings,
     reloadBindings: reloadHotkeyBindings,
   } = useHotkeys();
 
@@ -214,6 +219,7 @@ function App() {
   function normalizeSoundHotkey(sound: any): any {
     return {
       ...sound,
+      startPosition: sound.startPosition ?? sound.start_position,
       hotkey: shownHotkey(`sound_${sound.id}`, typeof sound.hotkey === 'string' ? undefined : sound.hotkey ?? undefined)
     };
   }
@@ -233,8 +239,12 @@ function App() {
     );
   }
 
-  const globalStopHotkeyRaw = getGlobalStopHotkey();
-  const globalStopHotkey = shownHotkey('global_stop', globalStopHotkeyRaw ? parseHotkeyString(globalStopHotkeyRaw) : undefined);
+  const playbackActions = [
+    ['global_stop', 'Stop all sounds'],
+    ['global_pause_last', 'Pause last played sound'],
+    ['global_resume_last', 'Resume last paused sound'],
+    ['global_stop_last', 'Stop last played sound'],
+  ] as const;
 
   function parseHotkeyString(hotkey: string): Hotkey {
     const parts = hotkey.split('+');
@@ -261,11 +271,19 @@ function App() {
           onOutputVolumeChange={handleOutputVolumeChange}
           micStatus={micStatus}
           micBusy={micBusy}
-          onUpdateMicEffect={enableMic}
-        />
-        
-        
-      <Navigation activeTab={activeTab} onTabChange={handleTabChange} />
+        >
+          <Navigation activeTab={activeTab} onTabChange={handleTabChange} />
+        </Header>
+
+        {soundsMuted && (
+          <div role="alert" className="flex flex-shrink-0 items-center justify-between gap-6 bg-control px-6 py-3">
+            <div className="min-w-0 text-sm">
+              <p className="text-danger-text">Nobody can hear your sounds: Midah is muted in your system's volume mixer.</p>
+              {unmuteError && <p className="mt-1 break-words text-xs text-dim">{unmuteError}</p>}
+            </div>
+            <button onClick={unmuteSounds} className="btn btn-light flex-shrink-0">Unmute</button>
+          </div>
+        )}
 
         <main className="flex flex-1 min-h-0 overflow-y-auto">
           {activeTab === 'sounds' && (
@@ -362,12 +380,14 @@ function App() {
 
 
                 {currentView === 'grid' ? (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 items-start">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
                     {filteredSounds.map((sound, index) => (
                       <SoundCard
                         key={sound.id}
                         sound={sound}
-                        isPlaying={playingSounds.has(sound.id)}
+                        isPlaying={playingSounds.has(sound.id) && !pausedSounds.has(sound.id)}
+                        pausedAt={pausedSounds.get(sound.id)}
+                        onPauseChange={setSoundPaused}
                         isPlayingLocalOnly={localOnlySounds.has(sound.id)}
                         onPlay={(soundId) => handlePlaySound(soundId, false, concurrentAudio)}
                         onStop={handleStopSound}
@@ -389,12 +409,14 @@ function App() {
                     ))}
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className={filteredSounds.length ? 'divide-y divide-line rounded-lg border border-line bg-sunken' : ''}>
                     {filteredSounds.map((sound) => (
                       <SoundListItem
                         key={sound.id}
                         sound={sound}
-                        isPlaying={playingSounds.has(sound.id)}
+                        isPlaying={playingSounds.has(sound.id) && !pausedSounds.has(sound.id)}
+                        pausedAt={pausedSounds.get(sound.id)}
+                        onPauseChange={setSoundPaused}
                         isPlayingLocalOnly={localOnlySounds.has(sound.id)}
                         onPlay={(soundId) => handlePlaySound(soundId, false, concurrentAudio)}
                         onStop={handleStopSound}
@@ -512,6 +534,11 @@ function App() {
                         onEnable={enableMic}
                         onDisable={disableMic}
                       />
+                      <VoiceIsolation settings micActive={!!micStatus?.active} busy={micBusy}
+                        onUpdateEffect={micStatus?.platform === 'windows' ? () => {
+                          const mic = micStatus.devices.find(d => d.enabled);
+                          if (mic) enableMic(mic.id);
+                        } : undefined} />
                     </>
                   )}
                   {settingsTab === 'hotkeys' && (
@@ -535,33 +562,30 @@ function App() {
                         </div>
                       )}
                       <Group title="Playback">
-                        <Row label="Stop all sounds" hint={hotkeyNote(globalStopHotkey)}>
-                          <div className="w-80">
-                            <HotkeyInput
-                              value={globalStopHotkey}
-                              onChange={async (hotkey: Hotkey) => {
-                                try {
-                                  await invoke('register_global_stop_hotkey', { key: hotkey.key, modifiers: hotkey.modifiers });
-                                } catch (e) {
-                                  console.error('Failed to set stop hotkey:', e);
-                                }
-                                reloadHotkeyBindings();
-                              }}
-                            />
-                          </div>
-                          {globalStopHotkey && (
-                            <button
-                              title="Clear hotkey"
-                              className="text-dim hover:text-fg"
-                              onClick={async () => {
-                                await invoke('unregister_global_stop_hotkey').catch(console.error);
-                                reloadHotkeyBindings();
-                              }}
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                          )}
-                        </Row>
+                        {playbackActions.map(([id, label]) => {
+                          const raw = hotkeyBindings.find(binding => binding.id === id)?.hotkey;
+                          const value = shownHotkey(id, raw ? parseHotkeyString(raw) : undefined);
+                          const save = async (hotkey: Hotkey | null) => {
+                            try {
+                              await invoke('set_playback_hotkey', { id, hotkey });
+                              await reloadHotkeyBindings();
+                            } catch (error) {
+                              window.alert(String(error));
+                            }
+                          };
+                          return (
+                            <Row key={id} label={label} hint={hotkeyNote(value)}>
+                              <div className="w-80">
+                                <HotkeyInput value={value} onChange={save} />
+                              </div>
+                              {(raw || value) && (
+                                <button title="Clear hotkey" className="text-dim hover:text-fg" onClick={() => save(null)}>
+                                  <X className="h-4 w-4" />
+                                </button>
+                              )}
+                            </Row>
+                          );
+                        })}
                       </Group>
                       <Group title="Sounds">
                         {sounds.length === 0 && <Row label={hotkeysLoading ? 'Loading…' : 'No sounds yet'} />}
@@ -630,7 +654,9 @@ function App() {
             open={isPlayingDrawerOpen}
             onClose={() => setIsPlayingDrawerOpen(false)}
             soundsLookup={new Map(sounds.map(s => [s.id, s]))}
-            playingIds={Array.from(playingSounds)}
+            playingIds={Array.from(new Set([...playingSounds, ...pausedSounds.keys()]))}
+            pausedSounds={pausedSounds}
+            onPauseChange={setSoundPaused}
             getPlaybackPosition={getPlaybackPosition}
             onSeek={handleSeekSound}
             onStop={handleStopSound}

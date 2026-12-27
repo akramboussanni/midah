@@ -41,12 +41,41 @@ pub trait MicSink: Send {
 struct LiveVoice {
     queue: VecDeque<f32>,
     primed: bool,
+    prebuffer: usize,
 }
 
-const VOICE_PREBUFFER: usize = RATE as usize * 60 / 1000;
-const VOICE_MAX: usize = RATE as usize * 250 / 1000;
+impl LiveVoice {
+    fn new(block_samples: usize) -> Self {
+        // Two input blocks allow one block of scheduling jitter.
+        let prebuffer = 2 * block_samples;
+        Self { queue: VecDeque::with_capacity(prebuffer * 2), primed: false, prebuffer }
+    }
+
+    fn push(&mut self, samples: &[f32]) {
+        self.queue.extend(samples.iter().copied());
+        // Keep the newest audio on recovery instead of carrying a long delay.
+        if self.queue.len() > self.prebuffer * 2 {
+            self.queue.drain(..self.queue.len() - self.prebuffer);
+        }
+    }
+}
+
+#[test]
+fn live_voice_limits_delay_after_stalls() {
+    for block in [480, 768, 1536] {
+        let mut live = LiveVoice::new(block);
+        live.push(&vec![0.1; block]);
+        assert!(live.queue.len() < live.prebuffer);
+        live.push(&vec![0.2; block]);
+        assert_eq!(live.queue.len(), live.prebuffer);
+        live.push(&vec![0.3; 3 * block]);
+        assert_eq!(live.queue.len(), live.prebuffer);
+        assert!(live.queue.iter().all(|&v| v == 0.3));
+    }
+}
 
 struct Voice {
+    paused: bool,
     samples: Box<dyn Iterator<Item = f32> + Send>,
     volume: f32,
 }
@@ -83,20 +112,13 @@ impl MicMixer {
     }
 
     /// Start or stop mixing the isolated voice (push_voice) into the mic.
-    pub fn set_live_voice(&self, on: bool) {
-        let mut st = self.state.lock().unwrap();
-        st.live = if on { Some(LiveVoice { queue: VecDeque::new(), primed: false }) } else { None };
+    pub fn set_live_voice(&self, block_samples: Option<usize>) {
+        self.state.lock().unwrap().live = block_samples.map(LiveVoice::new);
     }
 
-    /// Isolated voice, 48 kHz mono.
     pub fn push_voice(&self, samples: &[f32]) {
-        let mut st = self.state.lock().unwrap();
-        if let Some(live) = st.live.as_mut() {
-            live.queue.extend(samples.iter().copied());
-            // A stall upstream mustn't turn into growing delay: drop the oldest.
-            while live.queue.len() > VOICE_MAX {
-                live.queue.pop_front();
-            }
+        if let Some(live) = self.state.lock().unwrap().live.as_mut() {
+            live.push(samples);
         }
     }
 
@@ -110,7 +132,13 @@ impl MicMixer {
         let (channels, rate) = (source.channels(), source.sample_rate());
         let samples = StereoResampler::new(source, channels, rate, RATE);
         let mut st = self.state.lock().unwrap();
-        st.voices.insert(sound_id.to_string(), Voice { samples: Box::new(samples), volume });
+        st.voices.insert(sound_id.to_string(), Voice { paused: false, samples: Box::new(samples), volume });
+    }
+
+    pub fn set_paused(&self, sound_id: &str, paused: bool) {
+        if let Some(voice) = self.state.lock().unwrap().voices.get_mut(sound_id) {
+            voice.paused = paused;
+        }
     }
 
     pub fn stop(&self, sound_id: &str) {
@@ -119,6 +147,10 @@ impl MicMixer {
 
     pub fn stop_all(&self) {
         self.state.lock().unwrap().voices.clear();
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.state.lock().unwrap().voices.values().all(|v| v.paused)
     }
 
     pub fn is_playing(&self, sound_id: &str) -> bool {
@@ -146,19 +178,21 @@ fn mixer_loop(state: Arc<Mutex<State>>) {
     loop {
         std::thread::sleep(TICK);
         let mut st = state.lock().unwrap();
-        if (st.voices.is_empty() && st.live.is_none()) || st.sink.is_none() {
+        if (st.voices.values().all(|v| v.paused) && st.live.is_none()) || st.sink.is_none() {
             started = None;
             written_frames = 0;
             continue;
         }
         let start = *started.get_or_insert_with(Instant::now);
-        let target = ((start.elapsed() + LEAD).as_secs_f64() * RATE as f64) as u64;
+        let lead = if st.live.is_some() { Duration::from_millis(10) } else { LEAD };
+        let target = ((start.elapsed() + lead).as_secs_f64() * RATE as f64) as u64;
 
         while written_frames < target && (!st.voices.is_empty() || st.live.is_some()) {
             buf.fill(0.0);
             let master = st.master;
             let mut finished = Vec::new();
             for (id, voice) in st.voices.iter_mut() {
+                if voice.paused { continue; }
                 let gain = voice.volume * master;
                 for s in buf.iter_mut() {
                     match voice.samples.next() {
@@ -175,7 +209,7 @@ fn mixer_loop(state: Arc<Mutex<State>>) {
             }
             let State { sink, live, .. } = &mut *st;
             if let Some(live) = live.as_mut() {
-                if !live.primed && live.queue.len() >= VOICE_PREBUFFER {
+                if !live.primed && live.queue.len() >= live.prebuffer {
                     live.primed = true;
                 }
                 if live.primed {
@@ -358,9 +392,9 @@ pub mod linux_sink {
                 "--format=float32le".into(),
                 format!("--rate={}", RATE),
                 "--channels=2".into(),
-                "--latency-msec=20".into(),
+                "--latency-msec=10".into(),
                 "--client-name=Midah".into(),
-                "--stream-name=Midah sounds".into(),
+                format!("--stream-name={}", crate::external::pipewire::STREAM_NAME),
             ];
             match Command::new("pacat").args(&args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
                 Ok(child) => self.child = Some(child),

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { X, Square } from 'lucide-react';
+import { PlayButton } from './PlayButton';
+import { X } from 'lucide-react';
 import { Sound } from '../types';
 import { PlaybackProgress } from './PlaybackProgress';
 import { VolumeSlider } from './VolumeSlider';
@@ -9,6 +10,8 @@ interface PlayingDrawerProps {
   onClose: () => void;
   soundsLookup: Map<string, Sound>;
   playingIds: string[];
+  pausedSounds: Map<string, number>;
+  onPauseChange: (id: string, paused: boolean) => void;
   getPlaybackPosition?: (soundId: string) => Promise<number | null>;
   onSeek?: (soundId: string, position: number) => void;
   onStop?: (soundId: string) => void;
@@ -16,7 +19,7 @@ interface PlayingDrawerProps {
   onStopAll?: () => void;
 }
 
-export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, soundsLookup, playingIds, getPlaybackPosition, onSeek, onStop, onVolumeChange, onStopAll }) => {
+export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, soundsLookup, pausedSounds, onPauseChange, playingIds, getPlaybackPosition, onSeek, onStop, onVolumeChange, onStopAll }) => {
   const [positions, setPositions] = useState<Record<string, number>>({});
 
   useEffect(() => {
@@ -26,6 +29,7 @@ export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, sou
       if (!mounted) return;
       const updates: Record<string, number> = {};
       for (const id of playingIds) {
+        if (pausedSounds.has(id)) continue;
         try {
           const pos = await getPlaybackPosition(id);
           if (pos !== null) updates[id] = pos;
@@ -36,7 +40,7 @@ export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, sou
     const interval = setInterval(tick, 100);
     tick();
     return () => { mounted = false; clearInterval(interval); };
-  }, [open, playingIds.join('|'), getPlaybackPosition]);
+  }, [open, playingIds.join('|'), pausedSounds, getPlaybackPosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -75,22 +79,18 @@ export const PlayingDrawer: React.FC<PlayingDrawerProps> = ({ open, onClose, sou
           const sound = soundsLookup.get(id);
           if (!sound) return null;
           const duration = sound.duration || 0;
-          const currentTime = positions[id] ?? 0;
+          const paused = pausedSounds.has(id);
+          const currentTime = pausedSounds.get(id) ?? positions[id] ?? 0;
           return (
             <div key={id} className="py-4">
               <div className="flex items-center justify-between mb-2 gap-2">
                 <div className="truncate text-sm font-medium text-fg" title={sound.name}>{sound.name}</div>
-                <button
-                  onClick={() => onStop && onStop(id)}
-                  className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
-                  title="Stop"
-                >
-                  <Square className="h-4 w-4 text-fg" />
-                </button>
+                <PlayButton name={sound.display_name || sound.name} isPlaying={!paused} paused={paused}
+                  onClick={() => onPauseChange(id, !paused)} onStop={() => onStop?.(id)} />
               </div>
               <PlaybackProgress 
                 duration={duration}
-                currentTime={currentTime}
+                currentTime={currentTime} disabled={paused}
                 onSeek={onSeek ? (t) => onSeek(id, t) : undefined}
               />
               <div className="mt-3">

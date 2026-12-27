@@ -31,6 +31,8 @@ use tracing::{info, warn};
 pub const SOURCE_NAME: &str = "midah_mic";
 pub const MIX_NAME: &str = "midah_mix";
 pub const FILTER_NAME: &str = "midah_filter";
+/// What Midah's sound stream is called in the system's volume mixer.
+pub const STREAM_NAME: &str = "Midah sounds";
 const FILTER_IN_NAME: &str = "midah_filter_in";
 const LOOPBACK_GROUP: &str = "midah-filter";
 const SOURCE_DESCRIPTION: &str = "Midah Microphone";
@@ -79,6 +81,94 @@ fn pactl(args: &[&str]) -> Result<String, String> {
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+/// One sink or stream from `pactl list`: what decides whether sound gets through it.
+#[derive(Default)]
+struct Level {
+    index: String,
+    name: String,
+    media: String,
+    sink: String,
+    muted: bool,
+    /// Volume turned all the way down, which sounds the same as muted.
+    zero: bool,
+}
+
+/// Reads `pactl list sinks` or `pactl list sink-inputs` (untranslated).
+fn parse_levels(text: &str) -> Vec<Level> {
+    let mut out: Vec<Level> = Vec::new();
+    for line in text.lines() {
+        if let Some(i) = line.strip_prefix("Sink #").or_else(|| line.strip_prefix("Sink Input #")) {
+            out.push(Level { index: i.trim().to_string(), ..Default::default() });
+            continue;
+        }
+        let Some(cur) = out.last_mut() else { continue };
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("Name: ") {
+            cur.name = v.to_string();
+        } else if let Some(v) = t.strip_prefix("Sink: ") {
+            cur.sink = v.to_string();
+        } else if let Some(v) = t.strip_prefix("media.name = ") {
+            cur.media = v.trim_matches('"').to_string();
+        } else if let Some(v) = t.strip_prefix("Mute: ") {
+            cur.muted = v == "yes";
+        } else if let Some(v) = t.strip_prefix("Volume: ") {
+            let mut levels = v.split_whitespace().filter_map(|w| w.strip_suffix('%')).peekable();
+            cur.zero = levels.peek().is_some() && levels.all(|w| w == "0");
+        }
+    }
+    out
+}
+
+/// The sink called `sink_name` and Midah's stream into it.
+fn sound_path(sink_name: &str) -> Result<(Option<Level>, Vec<Level>), String> {
+    let list = |what: &str| -> Result<Vec<Level>, String> {
+        let out = Command::new("pactl").args(["list", what]).env("LC_ALL", "C").output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(parse_levels(&String::from_utf8_lossy(&out.stdout)))
+    };
+    let sink = list("sinks")?.into_iter().find(|s| s.name == sink_name);
+    let Some(id) = sink.as_ref().map(|s| s.index.clone()) else { return Ok((None, Vec::new())) };
+    let streams = list("sink-inputs")?.into_iter().filter(|s| s.sink == id && s.media == STREAM_NAME).collect();
+    Ok((sink, streams))
+}
+
+fn muted_in(sink_name: &str) -> Result<bool, String> {
+    let (sink, streams) = sound_path(sink_name)?;
+    Ok(sink.iter().chain(&streams).any(|l| l.muted || l.zero))
+}
+
+fn unmute_in(sink_name: &str) -> Result<(), String> {
+    let (sink, streams) = sound_path(sink_name)?;
+    let fix = |kind: &str, l: &Level| -> Result<(), String> {
+        if l.muted {
+            pactl(&[&format!("set-{}-mute", kind), &l.index, "0"])?;
+        }
+        if l.zero {
+            pactl(&[&format!("set-{}-volume", kind), &l.index, "100%"])?;
+        }
+        Ok(())
+    };
+    if let Some(s) = &sink {
+        fix("sink", s)?;
+    }
+    streams.iter().try_for_each(|s| fix("sink-input", s))
+}
+
+/// The system's volume mixer has Midah's sounds muted (or at 0%), so the mic gets silence
+/// while everything in Midah looks fine. The system remembers it across restarts.
+pub fn sounds_muted() -> Result<bool, String> {
+    if !is_running() {
+        return Ok(false);
+    }
+    muted_in(MIX_NAME)
+}
+
+pub fn unmute_sounds() -> Result<(), String> {
+    unmute_in(MIX_NAME)
 }
 
 fn ok(cmd: &str, args: &[&str]) -> bool {
@@ -492,6 +582,53 @@ mod tests {
         assert_eq!(filter_channels(stereo), ["FL", "FR"]);
         assert_eq!(filter_channels("other:input_FL\nmidah_filter_in:input_MONO\n"), ["MONO"]);
         assert!(filter_channels("other:input_FL\n").is_empty());
+    }
+
+    #[test]
+    fn reads_mute_and_volume() {
+        let text = "Sink Input #7\n\tSink: 3\n\tMute: yes\n\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB\n\t\tmedia.name = \"Midah sounds\"\n\nSink Input #8\n\tSink: 3\n\tMute: no\n\tVolume: mono: 0 /   0% / -inf dB\n\nSink #9\n\tName: midah_mix\n\tMute: no\n\tVolume: mono: 6554 /  10% / -60.00 dB\n\tBase Volume: 65536 / 100% / 0.00 dB\n";
+        let l = parse_levels(text);
+        assert_eq!(l.len(), 3);
+        assert_eq!((l[0].index.as_str(), l[0].sink.as_str(), l[0].media.as_str()), ("7", "3", "Midah sounds"));
+        assert!(l[0].muted && !l[0].zero);
+        assert!(!l[1].muted && l[1].zero);
+        assert!(l[2].name == "midah_mix" && !l[2].muted && !l[2].zero);
+    }
+
+    /// Needs a running PipeWire. Uses its own silent sink, so it's safe beside a running Midah.
+    #[test]
+    #[ignore]
+    fn notices_and_undoes_a_mute() {
+        const SINK: &str = "midah_mute_test";
+        let module = load_module(&["module-null-sink", &format!("sink_name={}", SINK)]).unwrap();
+        // Another client name: the system remembers mutes per name, and "Midah" is the real one.
+        let mut player = Command::new("pacat")
+            .args(["--playback", "--raw", "--device", SINK, "--client-name=midah-mute-test", &format!("--stream-name={}", STREAM_NAME), "/dev/zero"])
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+        let result = std::panic::catch_unwind(|| {
+            let (_, streams) = sound_path(SINK).unwrap();
+            assert_eq!(streams.len(), 1);
+            let id = streams[0].index.clone();
+            assert!(!muted_in(SINK).unwrap());
+            for (cmd, on) in [("set-sink-input-mute", "1"), ("set-sink-input-volume", "0%")] {
+                pactl(&[cmd, &id, on]).unwrap();
+                std::thread::sleep(Duration::from_millis(200));
+                assert!(muted_in(SINK).unwrap(), "{} not noticed", cmd);
+                unmute_in(SINK).unwrap();
+                std::thread::sleep(Duration::from_millis(200));
+                assert!(!muted_in(SINK).unwrap(), "{} not undone", cmd);
+            }
+            pactl(&["set-sink-mute", SINK, "1"]).unwrap();
+            assert!(muted_in(SINK).unwrap());
+            unmute_in(SINK).unwrap();
+            assert!(!muted_in(SINK).unwrap());
+        });
+        let _ = player.kill();
+        let _ = player.wait();
+        unload(&[module]);
+        result.unwrap();
     }
 
     /// The stand-in mic for the tests below; MIDAH_TEST_MONO=1 makes it mono, like most headsets.

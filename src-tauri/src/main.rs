@@ -23,6 +23,16 @@ pub const GITHUB_REPO: &str = "akramboussanni/midah";
 
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some("--midah-denoise") {
+        let model = std::env::args().nth(2).unwrap_or_default();
+        if let Err(e) = audio::denoise::worker(&model, &audio::voice::dir()) {
+            eprintln!("Noise filter unavailable: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     // Elevated helper run: put Midah's effect on (or take it off) a Windows microphone.
     #[cfg(target_os = "windows")]
     if let Some(code) = external::mic_windows::run_elevated_from_args() {
@@ -49,11 +59,42 @@ fn main() {
     std::thread::spawn(|| { audio::get_audio_manager(); });
     audio::get_audio_engine();
 
+    let context = tauri::generate_context!();
+    // Tao installs its own GTK header on Wayland. Delay the first show on KDE
+    // so GTK can negotiate a native frame before the window is realized.
+    #[cfg(target_os = "linux")]
+    let (context, use_kde_frame) = {
+        let mut context = context;
+        let kde = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
+            .split(':').any(|desktop| desktop.eq_ignore_ascii_case("KDE"));
+        let defer = kde && std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && context.config_mut().app.windows.iter_mut().any(|window| {
+                if window.label == "main" && window.visible && window.decorations {
+                    window.visible = false;
+                    true
+                } else {
+                    false
+                }
+            });
+        (context, defer)
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(audio::AudioManager::new().expect("Failed to initialize AudioManager")))
         .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            if use_kde_frame {
+                use gtk::prelude::{GtkWindowExt, WidgetExt};
+                let main = app.get_webview_window("main").ok_or("Missing main window")?;
+                let window = main.gtk_window()?;
+                if window.titlebar().is_some() {
+                    window.set_titlebar(None::<&gtk::Widget>);
+                }
+                window.show_all();
+                tracing::info!("KDE window shown, GTK title bar present: {}", window.titlebar().is_some());
+            }
             if let Some(arg) = std::env::args().find(|a| a.starts_with("--update-launched-signal=")) {
                 let path = arg.splitn(2, '=').nth(1).unwrap_or("");
                 if !path.is_empty() {
@@ -79,11 +120,12 @@ fn main() {
                     if let Some(action) = event_receiver.blocking_recv() {
                         match action {
                             HotkeyAction::PlaySound { sound_id } => {
-                                let _ = crate::soundboard::play_sound(sound_id.clone(), app_handle.state::<std::sync::Mutex<audio::AudioManager>>());
                                 let _ = app_handle.emit("hotkey-play-sound", sound_id);
                             }
+                            HotkeyAction::PauseLast => audio::get_audio_engine().send_command(audio::AudioCommand::Playback(audio::PlaybackAction::PauseLast, app_handle.clone())),
+                            HotkeyAction::ResumeLast => audio::get_audio_engine().send_command(audio::AudioCommand::Playback(audio::PlaybackAction::ResumeLast, app_handle.clone())),
+                            HotkeyAction::StopLast => audio::get_audio_engine().send_command(audio::AudioCommand::Playback(audio::PlaybackAction::StopLast, app_handle.clone())),
                             HotkeyAction::StopAllSounds => {
-                                let _ = crate::soundboard::stop_all_sounds();
                                 let _ = app_handle.emit("hotkey-stop-all-sounds", ());
                             }
                         }
@@ -109,6 +151,7 @@ fn main() {
             audio::stop_all_sounds_command,
             audio::update_sound_volume_command,
             audio::update_device_volumes_command,
+            audio::set_sound_paused,
             audio::get_playing_sounds_command,
             audio::get_playback_position,
             audio::restart_sound_from_position,
@@ -138,8 +181,7 @@ fn main() {
             hotkeys::get_hotkey_bindings,
             hotkeys::get_hotkey_status,
             hotkeys::open_hotkey_settings,
-            hotkeys::register_global_stop_hotkey,
-            hotkeys::unregister_global_stop_hotkey,
+            hotkeys::set_playback_hotkey,
             app_handlers::get_app_data_dir,
             app_handlers::create_directory,
             app_handlers::save_setting,
@@ -155,10 +197,15 @@ fn main() {
             app_handlers::update_yt_dlp,
             external::shell::open_browser,
             external::mic::get_mic_status,
+            external::mic::get_sounds_muted,
+            external::mic::unmute_sounds,
             external::mic::enable_mic,
             external::mic::disable_mic,
+            audio::mic_test::mic_test,
             audio::voice::get_voice_status,
+            audio::voice::open_voice_folder,
             audio::voice::set_voice_isolation,
+            audio::voice::set_noise_model,
             audio::voice::relearn_voice,
             external::youtube::search_videos,
             external::youtube::get_video_info,
@@ -166,7 +213,7 @@ fn main() {
             external::youtube::download_video,
             updater::download_and_install_update,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri app")
         .run(|_app_handle, event| {
             if let tauri::RunEvent::Exit = event {

@@ -27,23 +27,131 @@ const SETTING: &str = "voice_isolation";
 const ORT_VERSION: &str = "1.22.0";
 /// Seconds of near-silence while learning a voice before saying so.
 const CANT_HEAR: f32 = 8.0;
-/// 40 ms at 48 kHz: the model keeps up comfortably at this block size.
-const BLOCK: usize = 1920;
+// Keep the neural model on whole 8 ms hops. Noise suppression consumes 10 ms frames.
+fn model_threads() -> usize {
+    if std::thread::available_parallelism().map_or(1, |n| n.get()) >= 4 { 2 } else { 1 }
+}
+
+fn block_samples(denoise: bool) -> usize {
+    let ms = if denoise { 10 } else if model_threads() == 2 { 16 } else { 32 };
+    48 * ms
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceStatus {
     pub enabled: bool,
+    pub strength: String,
+    pub noise_model: String,
+    pub noise_supported: bool,
+    pub filter_ready: bool,
     /// off, downloading, loading, learning, on, waiting, unsupported, error
     pub state: String,
     pub progress: Option<f32>,
+    pub file: Option<String>,
+    pub received: u64,
+    pub size: Option<u64>,
+    pub folder: String,
+    pub installed: bool,
+    pub learned: bool,
     pub message: Option<String>,
 }
 
 impl VoiceStatus {
     fn new(enabled: bool, state: &str) -> Self {
-        Self { enabled, state: state.into(), progress: None, message: None }
+        let model = selected_model();
+        Self {
+            strength: selected_strength(),
+            filter_ready: filter_ready(&model),
+            noise_model: model,
+            noise_supported: CAN_DENOISE,
+            enabled, state: state.into(), progress: None, message: None,
+            file: None, received: 0, size: None, folder: dir().display().to_string(),
+            installed: files_ready(), learned: sample_path().exists(),
+        }
     }
+}
+
+const CAN_DENOISE: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+static LIMIT_DB: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(80);
+
+fn selected_model() -> String {
+    if CAN_DENOISE && std::env::var_os("MIDAH_VOICE_ISOLATION").is_none() {
+        match crate::database::get_setting("noise_model").ok().flatten().as_deref() {
+            Some("voxlock") => (),
+            Some(id @ ("deepfilter" | "dpdfnet2" | "dpdfnet8")) => return id.into(),
+            _ if crate::database::get_setting("gentle_suppression").ok().flatten().as_deref() != Some("false") => return "deepfilter".into(),
+            _ => (),
+        }
+    }
+    "voxlock".into()
+}
+
+fn limit_db(strength: &str) -> Option<u8> {
+    match strength {
+        "Light" => Some(12),
+        "Balanced" => Some(30),
+        "Strong" => Some(80),
+        _ => None,
+    }
+}
+
+fn selected_strength() -> String {
+    crate::database::get_setting("deepfilter_strength").ok().flatten()
+        .filter(|v| limit_db(v).is_some()).unwrap_or_else(|| "Strong".into())
+}
+
+#[test]
+fn backend_modes_are_distinct() {
+    assert_eq!(block_samples(true), 480);
+    assert!(limit_db("Light") < limit_db("Balanced"));
+    assert!(limit_db("Balanced") < limit_db("Strong"));
+    assert_eq!(limit_db("Voice isolation"), None);
+}
+
+fn filter_ready(_model: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(w) = super::denoise::weights(_model) {
+        return dir().join(w.file).is_file() && runtime_path().is_some_and(|p| p.is_file());
+    } else {
+        return _model == "deepfilter" && dir().join(super::denoise::DF_FILE).is_file();
+    }
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+#[cfg(target_os = "linux")]
+async fn load_filter(model: String, flag: &AtomicBool) -> Result<super::denoise::Filter, String> {
+    use super::denoise::{DF_FILE, DF_SHA, Filter};
+    if !filter_ready(&model) {
+        let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+        let (file, url, sha) = if let Some(w) = super::denoise::weights(&model) {
+            ensure_runtime(flag, &client).await?;
+            (w.file, w.url, w.sha)
+        } else {
+            (DF_FILE, "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/libdeep_filter_ladspa-0.5.6-x86_64-unknown-linux-gnu.so", DF_SHA)
+        };
+        if !dir().join(file).is_file() {
+            let bytes = fetch(flag, &client, url, sha).await?;
+            if flag.load(Ordering::Acquire) { return Err("Cancelled".into()); }
+            write_atomic(&dir().join(file), &bytes)?;
+        }
+        update(flag, |s| {
+            s.filter_ready = true;
+            s.state = "loading".into();
+            s.progress = None;
+            s.file = None;
+        });
+    }
+    tauri::async_runtime::spawn_blocking(move || Filter::start(&model)).await.map_err(|e| e.to_string())?
+}
+
+enum Processor {
+    Speaker(voxlock::Isolator),
+    #[cfg(target_os = "linux")]
+    Noise(super::denoise::Filter),
 }
 
 struct Inner {
@@ -79,10 +187,18 @@ fn set_status(s: VoiceStatus) {
     }
 }
 
-fn update(f: impl FnOnce(&mut VoiceStatus)) {
-    let mut s = with(|i| i.status.clone());
-    f(&mut s);
-    set_status(s);
+// A cancelled model load must never overwrite a newer mode or its progress.
+fn update(stop: &AtomicBool, f: impl FnOnce(&mut VoiceStatus)) {
+    let change = with(|i| {
+        if stop.load(Ordering::Acquire) { return None; }
+        let before = i.status.clone();
+        f(&mut i.status);
+        if before == i.status { return None; }
+        Some((i.app.clone(), i.status.clone()))
+    });
+    if let Some((Some(app), status)) = change {
+        let _ = app.emit("voice-status", status);
+    }
 }
 
 pub fn enabled_setting() -> bool {
@@ -99,7 +215,7 @@ pub fn status() -> VoiceStatus {
 // ---------------------------------------------------------------------------------------------
 // Files
 
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     if let Ok(d) = std::env::var("MIDAH_VOXLOCK_DIR") {
         return PathBuf::from(d);
     }
@@ -157,24 +273,41 @@ fn files_ready() -> bool {
     runtime_path().map_or(false, |p| p.exists()) && MODEL_SHA256.iter().all(|(f, _)| dir().join(f).exists())
 }
 
-async fn fetch(client: &reqwest::Client, url: &str, sha256: &str, done: u64, total: u64) -> Result<Vec<u8>, String> {
+async fn fetch(stop: &AtomicBool, client: &reqwest::Client, url: &str, sha256: &str) -> Result<Vec<u8>, String> {
     use futures_util::StreamExt;
+    update(stop, |s| {
+        s.state = "downloading".into();
+        s.file = url.rsplit('/').next().map(str::to_owned);
+        s.size = None;
+        s.received = 0;
+        s.progress = None;
+    });
     let resp = client.get(url).send().await.map_err(|e| format!("Download failed: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("Download failed: HTTP {} for {}", resp.status(), url));
     }
     let mut bytes = Vec::with_capacity(resp.content_length().unwrap_or(0) as usize);
+    let size = resp.content_length().filter(|n| *n > 0);
+    update(stop, |s| s.size = size);
     let mut stream = resp.bytes_stream();
     let mut last = Instant::now();
-    while let Some(chunk) = stream.next().await {
+    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(15), stream.next()).await
+        .map_err(|_| "No download data for 15 seconds. Check your connection.")? {
         let chunk = chunk.map_err(|e| format!("Download failed: {e}"))?;
         bytes.extend_from_slice(&chunk);
         if last.elapsed() > Duration::from_millis(250) {
             last = Instant::now();
-            let p = ((done + bytes.len() as u64) as f32 / total as f32).min(1.0);
-            update(|s| s.progress = Some(p));
+            update(stop, |s| {
+                s.received = bytes.len() as u64;
+                s.progress = size.map(|n| (s.received as f32 / n as f32).min(1.0));
+            });
         }
     }
+    update(stop, |s| {
+        s.state = "verifying".into();
+        s.received = bytes.len() as u64;
+        s.progress = Some(1.0);
+    });
     let got = hex(&Sha256::digest(&bytes));
     if got != sha256 {
         return Err(format!("Download of {url} was corrupted (sha256 {got})"));
@@ -214,33 +347,36 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("Saving {}: {e}", path.display()))
 }
 
-async fn ensure_files() -> Result<(), String> {
+async fn ensure_files(stop: &AtomicBool) -> Result<(), String> {
     if files_ready() {
         return Ok(());
     }
-    let rt = runtime_download().ok_or("Voice isolation isn't available on this kind of computer.")?;
     std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
-    update(|s| {
-        s.state = "downloading".into();
-        s.progress = Some(0.0);
-    });
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
-    // Rough sizes, only for the progress bar.
-    let total: u64 = if cfg!(windows) { 72_400_000 } else { 8_000_000 } + 21_000_000 + 56_600_000;
-    let mut done = 0u64;
+    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+    ensure_runtime(stop, &client).await?;
+    ensure_speaker_weights(stop, &client).await
+}
+
+async fn ensure_runtime(stop: &AtomicBool, client: &reqwest::Client) -> Result<(), String> {
+    let rt = runtime_download().ok_or("ONNX Runtime is unavailable on this computer.")?;
     if !dir().join(rt.file).exists() {
-        let archive = fetch(&client, &rt.url, rt.sha256, done, total).await?;
-        done += archive.len() as u64;
+        let archive = fetch(stop, client, &rt.url, rt.sha256).await?;
+
         let lib = extract(&archive, &rt.inner)?;
         write_atomic(&dir().join(rt.file), &lib)?;
     }
+    Ok(())
+}
+
+async fn ensure_speaker_weights(stop: &AtomicBool, client: &reqwest::Client) -> Result<(), String> {
     for (file, sha) in MODEL_SHA256 {
         let path = dir().join(file);
         if path.exists() {
             continue;
         }
-        let bytes = fetch(&client, &voxlock::model_url(file), sha, done, total).await?;
-        done += bytes.len() as u64;
+        let bytes = fetch(stop, client, &voxlock::model_url(file), sha).await?;
+
         write_atomic(&path, &bytes)?;
     }
     Ok(())
@@ -251,7 +387,7 @@ fn load_isolator() -> Result<voxlock::Isolator, String> {
     // ort panics when the library can't be loaded; keep that from taking Midah down.
     let loaded = std::panic::catch_unwind(|| -> Result<voxlock::Model, String> {
         voxlock::init_runtime(&lib).map_err(|e| e.to_string())?;
-        voxlock::Model::load(&dir(), 1).map_err(|e| e.to_string())
+        voxlock::Model::load(&dir(), model_threads()).map_err(|e| e.to_string())
     });
     let model = match loaded {
         Ok(r) => r?,
@@ -274,22 +410,23 @@ fn save_sample(sample: &[f32]) {
 // Recording the real mic
 
 trait Capture {
-    /// Up to BLOCK samples of 48 kHz mono, blocking briefly. Empty = nothing yet.
+    /// One block of 48 kHz mono, blocking briefly. Empty = nothing yet.
     fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String>;
 }
 
 #[cfg(target_os = "linux")]
 mod capture {
-    use super::{Capture, BLOCK};
+    use super::Capture;
     use std::io::Read;
     use std::process::{Child, Command, Stdio};
 
     pub struct Pacat {
         child: Child,
+        blocks: std::sync::mpsc::Receiver<Vec<u8>>,
     }
 
     impl Pacat {
-        pub fn open() -> Result<Self, String> {
+        pub fn open(block_samples: usize) -> Result<Self, String> {
             let (device, props) = crate::external::pipewire::voice_capture().ok_or("Midah isn't in the mic yet")?;
             let mut args = vec![
                 "--record".to_string(),
@@ -305,22 +442,31 @@ mod capture {
             for p in props {
                 args.push(format!("--property={p}"));
             }
-            let child = Command::new("pacat")
+            let mut child = Command::new("pacat")
                 .args(&args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(|e| format!("Couldn't record the mic: {e}"))?;
-            Ok(Self { child })
+            let mut stdout = child.stdout.take().ok_or("No mic stream")?;
+            // Keep the capture pipe drained even if inference misses its deadline.
+            let (tx, blocks) = std::sync::mpsc::sync_channel(3);
+            std::thread::spawn(move || loop {
+                let mut bytes = vec![0u8; block_samples * 4];
+                if stdout.read_exact(&mut bytes).is_err() { break; }
+                if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = tx.try_send(bytes) {
+                    break;
+                }
+            });
+            Ok(Self { child, blocks })
         }
     }
 
     impl Capture for Pacat {
         fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
-            let stdout = self.child.stdout.as_mut().ok_or("no recording")?;
-            let mut bytes = vec![0u8; BLOCK * 4];
-            stdout.read_exact(&mut bytes).map_err(|e| format!("Mic recording stopped: {e}"))?;
+            let bytes = self.blocks.recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(|_| "No audio from the microphone. Check the input in Settings.".to_string())?;
             out.extend(bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])));
             Ok(())
         }
@@ -336,7 +482,7 @@ mod capture {
 
 #[cfg(target_os = "windows")]
 mod capture {
-    use super::{Capture, BLOCK};
+    use super::Capture;
     use micfeed::{Reader, Ring, TOTAL_BYTES, WINDOWS_MIC_UP_NAME};
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -351,13 +497,14 @@ mod capture {
         view: MEMORY_MAPPED_VIEW_ADDRESS,
         ring: Ring,
         reader: Reader,
+        block_samples: usize,
         buf: Vec<f32>,
     }
 
     unsafe impl Send for MicUp {}
 
     impl MicUp {
-        pub fn open() -> Result<Self, String> {
+        pub fn open(block_samples: usize) -> Result<Self, String> {
             let name: Vec<u16> = WINDOWS_MIC_UP_NAME.encode_utf16().chain(Some(0)).collect();
             unsafe {
                 let handle = OpenFileMappingW(FILE_MAP_ALL_ACCESS.0, false, PCWSTR(name.as_ptr()))
@@ -368,7 +515,7 @@ mod capture {
                     return Err("Couldn't map the mic".into());
                 }
                 let ring = Ring::from_raw(view.Value as *mut u8);
-                Ok(Self { handle, view, ring, reader: Reader::new(48_000), buf: vec![0.0; 480] })
+                Ok(Self { handle, view, ring, block_samples, reader: Reader::new(48_000), buf: vec![0.0; 480] })
             }
         }
     }
@@ -377,10 +524,10 @@ mod capture {
         fn read(&mut self, out: &mut Vec<f32>) -> Result<(), String> {
             // Reading also tells the effect someone wants the mic (the heartbeat).
             let start = std::time::Instant::now();
-            while out.len() < BLOCK && start.elapsed().as_millis() < 100 {
+            while out.len() < self.block_samples && start.elapsed().as_millis() < 100 {
                 self.buf.fill(0.0);
                 let now = unsafe { GetTickCount64() };
-                let want = (BLOCK - out.len()).min(self.buf.len());
+                let want = (self.block_samples - out.len()).min(self.buf.len());
                 let n = self.reader.mix_count(&self.ring, &mut self.buf[..want], 1, want, now);
                 out.extend_from_slice(&self.buf[..n]);
                 if n < want {
@@ -401,11 +548,11 @@ mod capture {
     }
 }
 
-fn open_capture() -> Result<Box<dyn Capture + Send>, String> {
+fn open_capture(samples: usize) -> Result<Box<dyn Capture + Send>, String> {
     #[cfg(target_os = "linux")]
-    return Ok(Box::new(capture::Pacat::open()?));
+    return Ok(Box::new(capture::Pacat::open(samples)?));
     #[cfg(target_os = "windows")]
-    return Ok(Box::new(capture::MicUp::open()?));
+    return Ok(Box::new(capture::MicUp::open(samples)?));
     #[allow(unreachable_code)]
     Err("Voice isolation isn't available on this system.".into())
 }
@@ -413,21 +560,38 @@ fn open_capture() -> Result<Box<dyn Capture + Send>, String> {
 // ---------------------------------------------------------------------------------------------
 // The worker
 
-fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mpsc::Receiver<Result<voxlock::Isolator, String>>) {
+fn run(denoise: bool, stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mpsc::Receiver<Result<Processor, String>>) {
     let mixer = mic_mixer();
     let mut isolator: Option<voxlock::Isolator> = None;
     let mut capture: Option<Box<dyn Capture + Send>> = None;
     let mut last_open = Instant::now() - Duration::from_secs(10);
     let mut feeding = false;
-    let mut block = Vec::with_capacity(BLOCK);
-    let mut out = Vec::with_capacity(BLOCK * 2);
+    let samples = block_samples(denoise);
+    #[cfg(target_os = "linux")]
+    let mut filter: Option<super::denoise::Filter> = None;
+    let mut block = Vec::with_capacity(samples);
+    #[cfg(target_os = "linux")]
+    let mut original = Vec::with_capacity(samples);
+    let mut out = Vec::with_capacity(samples * 2);
     let mut failures = 0u32;
+    #[cfg(target_os = "linux")]
+    let mut test_delay = std::collections::VecDeque::new();
+    #[cfg(target_os = "linux")]
+    let mut align_test = false;
+    let mut connected = false;
 
     while !stop.load(Ordering::Relaxed) {
         match model_rx.try_recv() {
-            Ok(Ok(iso)) => {
+            #[cfg(target_os = "linux")]
+            Ok(Ok(Processor::Noise(ready))) => {
+                align_test = status().noise_model.starts_with("dpdfnet");
+                filter = Some(ready);
+                update(&stop, |s| s.state = "connecting".into());
+            }
+            Ok(Ok(Processor::Speaker(iso))) => {
                 info!("Voice isolation ready (voice saved: {})", iso.locked());
-                update(|s| {
+                update(&stop, |s| {
+                    s.learned = iso.locked();
                     s.state = if iso.locked() { "on" } else { "learning" }.into();
                     s.progress = None;
                     s.message = None;
@@ -436,7 +600,7 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
             }
             Ok(Err(e)) => {
                 warn!("Voice isolation unavailable: {e}");
-                update(|s| {
+                update(&stop, |s| {
                     s.state = "error".into();
                     s.progress = None;
                     s.message = Some(e);
@@ -449,7 +613,7 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
             let _ = std::fs::remove_file(sample_path());
             if let Some(iso) = isolator.as_mut() {
                 iso.relearn();
-                update(|s| s.state = "learning".into());
+                update(&stop, |s| { s.learned = false; s.state = "learning".into(); });
             }
         }
 
@@ -458,14 +622,14 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
         let support = mixer.sink_voice_support();
         let supported = support == Some(true);
         if supported != feeding {
-            mixer.set_live_voice(supported);
+            mixer.set_live_voice(supported.then_some(samples));
             feeding = supported;
         }
         if !supported {
             capture = None;
             let state = if support == Some(false) { "unsupported" } else { "waiting" };
-            update(|s| {
-                if s.state != "downloading" && s.state != "loading" && s.state != "error" {
+            update(&stop, |s| {
+                if !matches!(s.state.as_str(), "downloading" | "verifying" | "loading" | "error") {
                     s.state = state.into();
                 }
             });
@@ -479,20 +643,25 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
                 continue;
             }
             last_open = Instant::now();
-            match open_capture() {
+            match open_capture(samples) {
                 Ok(c) => {
                     capture = Some(c);
+                    connected = false;
                     let st = match isolator.as_ref() {
                         Some(i) if i.locked() => "on",
                         Some(_) => "learning",
                         None => "",
                     };
                     if !st.is_empty() {
-                        update(|s| s.state = st.into());
+                        update(&stop, |s| s.state = st.into());
                     }
                 }
                 Err(e) => {
-                    tracing::debug!("Voice capture not open: {e}");
+                    failures += 1;
+                    if failures >= 2 {
+                        update(&stop, |s| { s.state = "error".into(); s.message = Some(e); });
+                        break;
+                    }
                     continue;
                 }
             }
@@ -503,8 +672,8 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
             warn!("{e}");
             capture = None;
             failures += 1;
-            if failures > 5 {
-                update(|s| {
+            if failures >= 2 {
+                update(&stop, |s| {
                     s.state = "error".into();
                     s.message = Some(e);
                 });
@@ -516,6 +685,36 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
         if block.is_empty() {
             continue;
         }
+        if stop.load(Ordering::Relaxed) { break; }
+        #[cfg(target_os = "linux")]
+        if let Some(processor) = filter.as_mut() {
+            let testing = super::mic_test::recording();
+            if testing {
+                original.clone_from(&block);
+                if align_test {
+                    test_delay.push_back(original.clone());
+                }
+            } else {
+                test_delay.clear();
+            }
+            if let Err(e) = processor.process(&mut block, LIMIT_DB.load(Ordering::Relaxed)) {
+                update(&stop, |s| { s.state = "error".into(); s.message = Some(e); });
+                break;
+            }
+            if stop.load(Ordering::Acquire) { return; }
+            if !connected {
+                connected = true;
+                info!("Noise suppression running: {}", status().noise_model);
+                update(&stop, |s| s.state = "on".into());
+            }
+            if testing && !align_test {
+                super::mic_test::capture(&original, &block);
+            } else if test_delay.len() > voxlock::dpdf::DELAY_HOPS {
+                super::mic_test::capture(&test_delay.pop_front().unwrap(), &block);
+            }
+            mixer.push_voice(&block);
+            continue;
+        }
         out.clear();
         match isolator.as_mut() {
             Some(iso) => {
@@ -524,28 +723,34 @@ fn run(stop: Arc<AtomicBool>, relearn: Arc<AtomicBool>, model_rx: std::sync::mps
                     isolator = None;
                     out.clear();
                     out.extend_from_slice(&block);
-                    update(|s| {
+                    update(&stop, |s| {
                         s.state = "error".into();
                         s.message = Some(e.to_string());
                     });
                 } else if let Some(sample) = iso.take_new_sample() {
                     save_sample(&sample);
-                    update(|s| {
+                    update(&stop, |s| {
+                        s.learned = true;
                         s.state = "on".into();
                         s.message = None;
                     });
                 } else if !iso.locked() {
                     let quiet = iso.silence() > CANT_HEAR;
-                    update(|s| s.message = quiet.then(|| "Midah can't hear you".into()));
+                    update(&stop, |s| s.message = quiet.then(|| "Midah can't hear you".into()));
                 }
             }
             // Not ready yet: the mic passes through as it is.
             None => out.extend_from_slice(&block),
         }
+        if stop.load(Ordering::Acquire) { return; }
+        if isolator.as_ref().is_some_and(|iso| iso.locked()) {
+            super::mic_test::capture(&block, &out);
+        }
         mixer.push_voice(&out);
     }
 
-    mixer.set_live_voice(false);
+    if stop.load(Ordering::Relaxed) { return; }
+    mixer.set_live_voice(None);
     // Linux: if isolation stopped on its own, put the raw mic back into the graph.
     #[cfg(target_os = "linux")]
     if !stop.load(Ordering::Relaxed) {
@@ -566,41 +771,68 @@ pub fn start(app: Option<AppHandle>) {
         set_status(VoiceStatus::new(false, "off"));
         return;
     }
+    let initial = VoiceStatus::new(true, "loading");
+    let model = initial.noise_model.clone();
+    let denoise = model != "voxlock";
+    LIMIT_DB.store(limit_db(&initial.strength).unwrap_or(80), Ordering::Relaxed);
     let stop_flag = Arc::new(AtomicBool::new(false));
     let relearn = with(|i| {
         i.stop = Some(stop_flag.clone());
         i.relearn.clone()
     });
-    set_status(VoiceStatus { enabled: true, state: "loading".into(), progress: None, message: None });
+    set_status(initial);
 
     let (tx, rx) = std::sync::mpsc::channel();
     let flag = stop_flag.clone();
     tauri::async_runtime::spawn(async move {
-        let r = match ensure_files().await {
+        #[cfg(target_os = "linux")]
+        if denoise {
+            let result = tokio::select! {
+                filter = load_filter(model, &flag) => filter.map(Processor::Noise),
+                _ = async { while !flag.load(Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }} => return,
+            };
+            let _ = tx.send(result);
+            return;
+        }
+        let files = tokio::select! {
+            files = ensure_files(&flag) => files,
+            _ = async { while !flag.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }} => return,
+        };
+        let r = match files {
             Ok(()) => {
-                update(|s| {
+                if flag.load(Ordering::Acquire) { return; }
+                update(&flag, |s| {
+                    s.installed = true;
+                    s.file = None;
                     s.state = "loading".into();
                     s.progress = None;
                 });
-                tauri::async_runtime::spawn_blocking(load_isolator).await.unwrap_or_else(|e| Err(e.to_string()))
+                match tokio::time::timeout(Duration::from_secs(10), tauri::async_runtime::spawn_blocking(load_isolator)).await {
+                    Ok(result) => result.unwrap_or_else(|e| Err(e.to_string())),
+                    Err(_) => Err("The voice model took too long to load. Try turning the filter off and back on.".into()),
+                }
             }
             Err(e) => Err(e),
         };
         if !flag.load(Ordering::Relaxed) {
-            let _ = tx.send(r);
+            let _ = tx.send(r.map(Processor::Speaker));
         }
     });
     std::thread::Builder::new()
         .name("midah-voice".into())
-        .spawn(move || run(stop_flag, relearn, rx))
+        .spawn(move || run(denoise, stop_flag, relearn, rx))
         .expect("spawn voice thread");
 }
 
 pub fn stop() {
-    if let Some(flag) = with(|i| i.stop.take()) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    mic_mixer().set_live_voice(false);
+    with(|i| {
+        if let Some(flag) = i.stop.take() { flag.store(true, Ordering::Release); }
+    });
+    mic_mixer().set_live_voice(None);
 }
 
 #[tauri::command]
@@ -609,15 +841,46 @@ pub async fn get_voice_status() -> Result<VoiceStatus, String> {
 }
 
 #[tauri::command]
-pub async fn set_voice_isolation(app: AppHandle, enabled: bool) -> Result<VoiceStatus, String> {
+pub async fn set_noise_model(app: AppHandle, model: String) -> Result<VoiceStatus, String> {
+    if model != "voxlock" && !(CAN_DENOISE && matches!(model.as_str(), "deepfilter" | "dpdfnet2" | "dpdfnet8")) {
+        return Err("Unknown noise model".into());
+    }
+    crate::database::save_setting("noise_model", &model).map_err(|e| e.to_string())?;
+    if status().enabled {
+        return set_voice_isolation(app, true, None).await;
+    }
+    set_status(VoiceStatus::new(false, "off"));
+    Ok(status())
+}
+
+#[tauri::command]
+pub async fn set_voice_isolation(app: AppHandle, enabled: bool, strength: Option<String>) -> Result<VoiceStatus, String> {
+    if let Some(strength) = strength {
+        if selected_model() == "voxlock" { return Err("Select a noise suppression model first".into()); }
+        let limit = limit_db(&strength).ok_or("Unknown suppression level")?;
+        crate::database::save_setting("deepfilter_strength", &strength).map_err(|e| e.to_string())?;
+        LIMIT_DB.store(limit, Ordering::Relaxed);
+        let mut current = status();
+        if enabled && current.enabled && current.noise_model != "voxlock" && current.state == "on" {
+            current.strength = strength;
+            set_status(current);
+            return Ok(status());
+        }
+    }
+    let reuse = enabled && status().enabled && status().state != "error";
     crate::database::save_setting(SETTING, if enabled { "true" } else { "false" }).map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         stop();
         // Linux: the graph changes (the raw mic stops or starts going straight in).
         #[cfg(target_os = "linux")]
-        if crate::external::pipewire::is_running() {
+        if !reuse && crate::external::pipewire::is_running() {
             let mic = crate::external::pipewire::running_mic();
-            crate::external::pipewire::start_with(mic, enabled)?;
+            if let Err(error) = crate::external::pipewire::start_with(mic.clone(), enabled) {
+                let _ = crate::database::save_setting(SETTING, "false");
+                let _ = crate::external::pipewire::start_with(mic, false);
+                set_status(VoiceStatus::new(false, "off"));
+                return Err(error);
+            }
         }
         start(Some(app));
         Ok::<_, String>(())
@@ -631,5 +894,14 @@ pub async fn set_voice_isolation(app: AppHandle, enabled: bool) -> Result<VoiceS
 pub async fn relearn_voice() -> Result<(), String> {
     let _ = std::fs::remove_file(sample_path());
     with(|i| i.relearn.store(true, Ordering::Relaxed));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_voice_folder() -> Result<(), String> {
+    let path = dir();
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    std::process::Command::new(opener).arg(path).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }

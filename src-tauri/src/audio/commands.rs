@@ -193,6 +193,13 @@ pub async fn update_device_volumes_command() -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_sound_paused(app: tauri::AppHandle, id: String, paused: bool) {
+    use super::PlaybackAction;
+    let action = if paused { PlaybackAction::Pause(id) } else { PlaybackAction::Resume(id) };
+    get_audio_engine().send_command(AudioCommand::Playback(action, app));
+}
+
+#[tauri::command]
 pub async fn get_playing_sounds_command() -> Result<Vec<String>, String> {
     Ok(get_audio_engine().get_playing_sounds())
 }

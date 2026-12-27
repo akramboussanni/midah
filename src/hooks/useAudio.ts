@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { AudioDevice, MicStatus } from '../types';
 
@@ -12,7 +13,34 @@ export const useAudio = () => {
   const [micBusy, setMicBusy] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [playingSounds, setPlayingSounds] = useState<Set<string>>(new Set());
+  const [pausedSounds, setPausedSounds] = useState(new Map<string, number>());
+  const forgetPause = (id: string) => setPausedSounds(prev => {
+    if (!prev.has(id)) return prev;
+    const next = new Map(prev);
+    next.delete(id);
+    return next;
+  });
+  const setSoundPaused = (id: string, paused: boolean) =>
+    invoke('set_sound_paused', { id, paused }).catch(console.error);
+
   const [localOnlySounds, setLocalOnlySounds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    const unlisten = listen<[string, boolean, boolean, number | null]>('playback-change', ({ payload }) => {
+      const [id, active, local, position] = payload;
+      if (position == null) forgetPause(id);
+      else setPausedSounds(prev => new Map(prev).set(id, position));
+      const update = (previous: Set<string>, include: boolean) => {
+        const next = new Set(previous);
+        if (include) next.add(id);
+        else next.delete(id);
+        return next;
+      };
+      setPlayingSounds(prev => update(prev, active));
+      setLocalOnlySounds(prev => update(prev, local));
+    });
+    return () => { unlisten.then(remove => remove()); };
+  }, []);
 
   const loadAudioDevices = async () => {
     try {
@@ -51,22 +79,25 @@ export const useAudio = () => {
     try {
       console.log('Playing sound:', soundId, localOnly ? '(local only)' : '', concurrentAudio ? '(concurrent)' : '(single)');
       
-      if (!concurrentAudio && playingSounds.size > 0) {
+      if (!concurrentAudio && (playingSounds.size || pausedSounds.size)) {
         console.log('Stopping all sounds before playing new one (concurrent audio disabled)');
         await invoke('stop_all_sounds');
         setPlayingSounds(() => {
           return new Set();
         });
+        setPausedSounds(new Map());
         setLocalOnlySounds(new Set());
       }
       
       if (localOnly) {
         const result = await invoke('play_sound_local', { id: soundId });
+        forgetPause(soundId);
         console.log('Local play result:', result);
         setPlayingSounds(prev => new Set(prev).add(soundId));
         setLocalOnlySounds(prev => new Set(prev).add(soundId));
       } else {
         const result = await invoke('play_sound', { id: soundId });
+        forgetPause(soundId);
         console.log('Play result:', result);
         setPlayingSounds(prev => new Set(prev).add(soundId));
         setLocalOnlySounds(prev => {
@@ -83,6 +114,7 @@ export const useAudio = () => {
   const handleStopSound = async (soundId: string) => {
     try {
       await invoke('stop_sound', { id: soundId });
+      forgetPause(soundId);
       setPlayingSounds(prev => {
         const newSet = new Set(prev);
         newSet.delete(soundId);
@@ -102,6 +134,7 @@ export const useAudio = () => {
     try {
       await invoke('stop_all_sounds');
       setPlayingSounds(new Set());
+      setPausedSounds(new Map());
       setLocalOnlySounds(new Set());
     } catch (error) {
       console.error('Failed to stop all sounds:', error);
@@ -214,11 +247,12 @@ export const useAudio = () => {
   useEffect(() => {
     if (playingSounds.size === 0) return;
 
+    let cancelled = false;
     const interval = setInterval(async () => {
       try {
 
         const currentlyPlaying = await invoke<string[]>('get_playing_sounds');
-        console.log('Currently playing sounds:', currentlyPlaying);
+        if (cancelled) return;
         
 
         setPlayingSounds(() => {
@@ -228,7 +262,7 @@ export const useAudio = () => {
         
         setLocalOnlySounds(prev => {
           const newLocalOnlySet = new Set<string>();
-          for (const soundId of currentlyPlaying) {
+          for (const soundId of [...currentlyPlaying, ...pausedSounds.keys()]) {
             if (prev.has(soundId)) {
               newLocalOnlySet.add(soundId);
             }
@@ -240,8 +274,8 @@ export const useAudio = () => {
       }
     }, 500);
 
-    return () => clearInterval(interval);
-  }, [playingSounds]);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [playingSounds, pausedSounds]);
 
   useEffect(() => {
     loadAudioDevices();
@@ -273,6 +307,8 @@ export const useAudio = () => {
     virtualVolume,
     outputVolume,
     playingSounds,
+    pausedSounds,
+    setSoundPaused,
     localOnlySounds,
     handlePlaySound,
     handleStopSound,

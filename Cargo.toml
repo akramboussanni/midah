@@ -1,6 +1,6 @@
 [package]
 name = "midah"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 build = "src-tauri/build.rs"
 
@@ -47,6 +47,8 @@ voxlock = { path = "crates/voxlock" }
 sha2 = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"
+libloading = "0.8.8"
 ashpd = { version = "0.11", default-features = false, features = ["tokio", "wayland", "raw_handle"] }
 raw-window-handle = "0.6"
 

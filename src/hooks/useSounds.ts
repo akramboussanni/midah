@@ -8,11 +8,9 @@ export const useSounds = () => {
   const [sounds, setSounds] = useState<Sound[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const { registerHotkey } = useHotkeys();
-  useHotkeys();
 
   const loadSounds = useCallback(async () => {
     try {
-      setIsLoading(true);
       const soundsData = await invoke<Sound[]>('get_sounds');
       setSounds(soundsData);
     } catch (error) {

@@ -1,7 +1,7 @@
 {
   "$schema": "https://tauri.app/v2/tauri.schema.json",
   "productName": "Midah Soundboard",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "identifier": "midah",
   "mainBinaryName": "Midah Soundboard",
   "build": {
@@ -23,8 +23,8 @@
         "height": 800,
         "minWidth": 800,
         "minHeight": 600,
-        "decorations": false,
-        "transparent": true,
+        "decorations": true,
+        "transparent": false,
         "resizable": true
       }
     ]

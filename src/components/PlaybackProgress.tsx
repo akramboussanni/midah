@@ -8,9 +8,12 @@ interface PlaybackProgressProps {
   isPlaying?: boolean;
   soundId?: string;
   getPlaybackPosition?: (soundId: string) => Promise<number | null>;
+  /** Just the bar, edge to edge; the times are shown elsewhere, from `onTime`. */
+  bare?: boolean;
+  onTime?: (seconds: number) => void;
 }
 
-export const PlaybackProgress: React.FC<PlaybackProgressProps> = ({ duration, currentTime, onSeek, disabled, isPlaying, soundId, getPlaybackPosition }) => {
+export const PlaybackProgress: React.FC<PlaybackProgressProps> = ({ duration, currentTime, onSeek, disabled, isPlaying, soundId, getPlaybackPosition, bare, onTime }) => {
   const [internalTime, setInternalTime] = React.useState(0);
   const useInternal = !!(isPlaying && soundId && getPlaybackPosition);
   const timeNow = useInternal ? internalTime : (currentTime || 0);
@@ -32,7 +35,10 @@ export const PlaybackProgress: React.FC<PlaybackProgressProps> = ({ duration, cu
       if (!mounted || !getPlaybackPosition || !soundId) return;
       try {
         const pos = await getPlaybackPosition(soundId);
-        if (pos !== null) setInternalTime(pos);
+        if (pos !== null && mounted) {
+          setInternalTime(pos);
+          onTime?.(pos);
+        }
       } catch {}
     };
     const interval = setInterval(tick, 100);
@@ -45,6 +51,16 @@ export const PlaybackProgress: React.FC<PlaybackProgressProps> = ({ duration, cu
     const secs = Math.floor(seconds % 60);
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
+
+  if (bare) {
+    return (
+      <div className={`flex h-3 w-full items-center ${disabled ? '' : 'cursor-pointer'}`} onClick={handleClick}>
+        <div className="h-0.5 w-full bg-control-hover">
+          <div className="h-full bg-fg" style={{ width: `${Math.min(progress, 100)}%` }} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full">

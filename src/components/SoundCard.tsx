@@ -1,14 +1,17 @@
 import { useState, useEffect } from 'react';
-import { Play, Square, Headphones, Clock } from 'lucide-react';
+import { Headphones } from 'lucide-react';
 import { PlaybackProgress } from './PlaybackProgress';
-import { WaveformAnimation } from './WaveformAnimation';
+import { PlayButton } from './PlayButton';
 import { SoundVolumeSlider } from './SoundVolumeSlider';
 import { SoundMenuButton } from './SoundMenuButton';
 import { Sound, Hotkey } from '../types';
+import { formatTime, hotkeyToString } from '../format';
 
 interface SoundCardProps {
   sound: Sound;
   isPlaying: boolean;
+  pausedAt?: number;
+  onPauseChange: (id: string, paused: boolean) => void;
   isPlayingLocalOnly: boolean;
   onPlay: (soundId: string, localOnly?: boolean) => void;
   onStop: (soundId: string) => void;
@@ -25,26 +28,11 @@ interface SoundCardProps {
   index: number;
 }
 
-const formatTime = (seconds: number): string => {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-};
-
-function hotkeyToString(hotkey?: Hotkey): string {
-  if (!hotkey) return '';
-  const mods = [];
-  if (hotkey.modifiers.ctrl) mods.push('Ctrl');
-  if (hotkey.modifiers.alt) mods.push('Alt');
-  if (hotkey.modifiers.shift) mods.push('Shift');
-  if (hotkey.modifiers.meta) mods.push('Meta');
-  if (hotkey.key) mods.push(hotkey.key);
-  return mods.join('+');
-}
-
 export const SoundCard = ({ 
   sound, 
   isPlaying, 
+  pausedAt,
+  onPauseChange,
   isPlayingLocalOnly,
   onPlay, 
   onStop, 
@@ -66,7 +54,10 @@ export const SoundCard = ({
     if (!isPlaying) setCurrentTime(0);
   }, [isPlaying]);
 
+  const paused = pausedAt !== undefined;
   const duration = sound.duration || 0;
+  const name = sound.display_name || sound.name;
+  const hotkey = hotkeyToString(sound.hotkey);
 
   const handleSeek = (newTime: number) => {
     if (!isPlaying || !duration || !onSeek) return;
@@ -75,53 +66,30 @@ export const SoundCard = ({
   };
 
   return (
-    <div
-      className="sound-card p-6 card-hover slide-in"
-      style={{ animationDelay: `${index * 50}ms` }}
-    >
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          <WaveformAnimation isPlaying={isPlaying} />
-
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <div className="flex flex-col min-w-0">
-              <h3 className="font-medium text-sm truncate">
-                {sound.display_name || sound.name}
-              </h3>
-              {sound.display_name && (
-                <p className="text-xs text-dim truncate">
-                  {sound.name}
-                </p>
-              )}
-            </div>
+    <div className="slide-in rounded-lg border border-line bg-sunken" style={{ animationDelay: `${index * 50}ms` }}>
+      <div className="flex items-center gap-3 p-4 pb-3">
+        <PlayButton isPlaying={isPlaying} paused={paused} name={name}
+          onClick={() => isPlaying || paused ? onPauseChange(sound.id, isPlaying) : onPlay(sound.id)}
+          onStop={() => onStop(sound.id)} />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-medium" title={sound.name}>{name}</h3>
+          <p className="flex items-center gap-2 text-xs text-dim">
             {isPlayingLocalOnly && (
-              <div className="relative group">
-                <Headphones className="h-3 w-3 text-fg flex-shrink-0 mr-2" />
-                <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-2 py-1 bg-control text-fg text-xs rounded opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap z-10">
-                  Playing locally only
-                </div>
-              </div>
+              <span title="Only you hear this" className="flex-shrink-0"><Headphones className="h-3 w-3 text-fg" /></span>
             )}
-          </div>
+            {duration > 0 && (
+              <span className="flex-shrink-0">{isPlaying || paused ? `${formatTime(pausedAt ?? currentTime)} / ${formatTime(duration)}` : formatTime(duration)}</span>
+            )}
+            {hotkey && <span className="truncate text-fg">{hotkey}</span>}
+          </p>
         </div>
-
-        <div className="flex items-center space-x-2">
-          <button
-            onClick={() => isPlaying ? onStop(sound.id) : onPlay(sound.id)}
-            className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
-          >
-            {isPlaying ? (
-              <Square className="h-4 w-4 text-fg" />
-            ) : (
-              <Play className="h-4 w-4 text-dim" />
-            )}
-          </button>
-
+        <div className="-mr-2 flex-shrink-0">
           <SoundMenuButton
             sound={sound}
             onRemove={onRemove}
             onPlayLocal={onPlayLocal}
             onSetStartPosition={onSetStartPosition}
+            onVolumeChange={onVolumeChange}
             onSetHotkey={onSetHotkey}
             onSetCategories={onSetCategories}
             onSetDisplayName={onSetDisplayName}
@@ -130,39 +98,27 @@ export const SoundCard = ({
         </div>
       </div>
 
-      {isPlaying && duration > 0 && (
-        <div className="mb-3">
-          <PlaybackProgress 
-            duration={duration} 
-            currentTime={currentTime} 
+      {/* The divider doubles as the progress bar, so the card keeps its size while playing. */}
+      <div className="flex h-3 items-center">
+        {(isPlaying || paused) && duration > 0 ? (
+          <PlaybackProgress
+            bare
+            duration={duration}
+            currentTime={pausedAt ?? currentTime}
+            disabled={paused}
+            onTime={setCurrentTime}
             onSeek={handleSeek}
             isPlaying={isPlaying}
             soundId={sound.id}
             getPlaybackPosition={getPlaybackPosition}
           />
-        </div>
-      )}
-
-      {!isPlaying && duration > 0 && (
-        <div className="flex items-center gap-1 mb-3 text-xs text-dim">
-          <Clock className="h-3 w-3" />
-          <span>{formatTime(duration)}</span>
-        </div>
-      )}
-
-      <div className="space-y-3">
-        <SoundVolumeSlider
-          soundId={sound.id}
-          volume={sound.volume}
-          onVolumeChange={onVolumeChange}
-        />
-        {sound.hotkey && (
-          <div className="flex items-center justify-end">
-            <span className="bg-control px-2 py-1 rounded text-xs border border-line text-dim">
-              {hotkeyToString(sound.hotkey)}
-            </span>
-          </div>
+        ) : (
+          <div className="h-px w-full bg-line" />
         )}
+      </div>
+
+      <div className="px-4 pb-3 pt-1.5">
+        <SoundVolumeSlider soundId={sound.id} volume={sound.volume} onVolumeChange={onVolumeChange} />
       </div>
     </div>
   );

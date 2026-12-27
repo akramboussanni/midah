@@ -68,7 +68,7 @@ export interface DownloadProgress {
 export interface HotkeyBinding {
   id: string;
   hotkey: string;
-  action: 'PlaySound' | 'StopAllSounds';
+  action: 'PlaySound' | 'StopAllSounds' | 'PauseLast' | 'ResumeLast' | 'StopLast';
   soundId?: string;
   createdAt: string;
 }
@@ -97,8 +97,18 @@ export interface MicStatus {
 }
 
 export interface VoiceStatus {
+  strength: 'Light' | 'Balanced' | 'Strong';
+  noiseSupported: boolean;
+  noiseModel: 'dpdfnet2' | 'dpdfnet8' | 'deepfilter' | 'voxlock';
+  filterReady: boolean;
   enabled: boolean;
-  state: 'off' | 'downloading' | 'loading' | 'learning' | 'on' | 'waiting' | 'unsupported' | 'error';
+  folder: string;
+  installed: boolean;
+  learned: boolean;
+  file?: string | null;
+  size?: number | null;
+  received: number;
+  state: 'off' | 'connecting' | 'verifying' | 'downloading' | 'loading' | 'learning' | 'on' | 'waiting' | 'unsupported' | 'error';
   progress?: number | null;
   message?: string | null;
 }

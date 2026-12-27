@@ -1,6 +1,6 @@
 <div align="center"><img src="static/logo.png" height=75 alt="Midah Soundboard, Audio Soundboard, Sound Effects"/></div>
 <h1 align="center">Midah</h1>
-<h6 align="center">simple soundboard with every sound imaginable, no virtual cable needed</h6>
+<h6 align="center">Play sounds directly into your microphone. No virtual audio cable needed.</h6>
 <div align="center">
   <a href="https://github.com/akramboussanni/midah/releases/latest" target="_blank">
     <img src="https://img.shields.io/badge/Download-Latest%20Release-blue?style=for-the-badge&logo=github&logoColor=white" alt="Download Latest Release"/>
@@ -11,19 +11,26 @@
   <h3>  ^^^^^^^^ <b>press <a href="https://github.com/akramboussanni/midah/releases/latest">this</a> to download</b> ^^^^^^^^</h3>
 </div>
 
+Midah mixes soundboard clips with your voice. Turn on **Play sounds into your mic** and the people in your call or game hear both. You don’t need to install or route audio through a separate virtual cable.
+
+On Windows, Midah adds an effect to your microphone during setup. On Linux with PipeWire and WirePlumber 0.5+, Midah filters your existing mic. If that’s unavailable, Midah creates a temporary **Midah Microphone** and makes it the default input while the app is open.
+
 ### Support
-Looking for help? Open an issue on the GitHub or join the [discord server!](https://discord.gg/9sj6EX8Usw)
+[Open a GitHub issue](https://github.com/akramboussanni/midah/issues) for help or to report a bug.
 
 ### Core Features
 - **Crossplatform**: Works natively on both Windows and [Linux](#linux)
 - **Hyperoptimized**: Uses ~13mb of RAM, barely any CPU, and 8mb of storage.
 - **Autoupdater**: You don't have to update everything yourself! Midah will look for new updates and prompt you to install them.
-- **Hotkey System**: Play or stop sounds without even opening the app. On Wayland they go through your desktop, which asks you to approve each one once.
-- **Sound Categorization**: Order your sounds with categories so your app doesn't stay messy.
-- **Playback volume**: Set an output device to hear your own audios. Control output, playback and individual audio volume.
-- **Local-only**: Play audio locally only and don't output it to your mic
-- **Plays straight into your mic**: no VB-Cable. On Windows, Midah adds itself to your microphone the way Soundpad does, so every app hears your sounds without picking a device. On Linux with PipeWire and WirePlumber 0.5+, it works the same way: apps recording from your mic get your sounds too. Older setups get a "Midah Microphone" that becomes your default input while Midah is open.
-- **Noise suppression**: optional voice isolation on your mic with [VoxLock](https://github.com/arbazsiddiqui/voxlock), so only your voice goes through, not people or noise around you. It learns your voice from the first 3 seconds of speech it hears. Your sounds are added after it, so they're never cut. The model (about 80 MB) downloads the first time you turn it on and runs on your CPU.
+- **Hotkeys** let you play a clip, pause or stop the last sound played, resume the last sound paused, or stop everything. Assign keys in **Settings → Hotkeys**. On Wayland, your desktop may ask you to approve shortcuts.
+- **Categories** let one clip appear in multiple folders without duplicating the file.
+- **Playback volume** lets you adjust what you hear, what goes into your mic, and the volume of each clip.
+- **Play local only** lets you preview a clip through your own output.
+- **Noise suppression** runs locally. Choose a model in **Settings → Devices**. The waveform button shows only the modes available for that model. Midah mixes soundboard clips in after processing your voice.
+  - **[DPDFNet2 HR and DPDFNet8 HR](https://github.com/ceva-ip/DPDFNet)** run at 48 kHz on x86-64 Linux. Start with DPDFNet2 HR (11 MB). DPDFNet8 HR (15 MB) offers stronger suppression at higher CPU cost. Both use ONNX Runtime, shared with VoxLock, and support Light, Balanced and Strong. Models download on first use.
+  - **[DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet/releases/tag/v0.5.6)** reduces keyboard and room noise on x86-64 Linux. Choose Off, Light, Balanced, or Strong. The first download is 53 MB.
+  - **[VoxLock](https://github.com/arbazsiddiqui/voxlock)** isolates your voice from other speakers. Choose Off or Voice isolation. The first download is about 80 MB. It learns from three seconds of speech and stores the sample locally. You can retrain it in Devices.
+- **Mic test** in Settings → Devices records up to eight seconds of your active microphone before and after suppression. Switch between Original and Filtered during playback. Playback goes to your local output only. The test stays in memory and clears when you leave Devices. Your normal live microphone remains connected during the test.
 - **YouTube Integration**: Search and import audio directly from YouTube, no API key. Downloads use `yt-dlp` and `ffmpeg`, which are automatically installed.
 
 ### User Interface

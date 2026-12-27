@@ -16,12 +16,11 @@ export const VolumeSlider: React.FC<VolumeSliderProps> = ({ value, onChange, onD
   };
 
   return (
-    <div className={`flex items-center space-x-2 p-2 rounded border volume-control w-full ${
-      isDragging ? 'bg-control border-line' : 'border-line'
-    }`}>
-      <Volume2 className={`h-3 w-3 flex-shrink-0 ${isDragging ? 'text-fg' : 'text-dim'}`} />
+    <div className="volume-control flex w-full items-center gap-2">
+      <Volume2 className={`h-3.5 w-3.5 flex-shrink-0 ${isDragging ? 'text-fg' : 'text-dim'}`} />
       <input
         type="range"
+        aria-label="Volume"
         min={0}
         max={1}
         step={0.01}
@@ -43,7 +42,7 @@ export const VolumeSlider: React.FC<VolumeSliderProps> = ({ value, onChange, onD
         className="flex-1 min-w-0"
         style={{ pointerEvents: 'auto' }}
       />
-      <span className="text-xs text-dim w-8 flex-shrink-0">
+      <span className="w-8 flex-shrink-0 text-right text-xs text-dim">
         {Math.round(value * 100)}%
       </span>
     </div>

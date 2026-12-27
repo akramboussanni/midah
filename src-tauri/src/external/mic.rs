@@ -45,6 +45,7 @@ async fn wait_for_launch() {
 
 /// Starts whatever the platform needs so sounds reach the mic. Called once at launch.
 pub fn start_on_launch(app: tauri::AppHandle) {
+    let _ = APP.set(app.clone());
     // Dropped on every way out, so the UI never waits for a start that isn't coming.
     let _done = LaunchDone;
     #[cfg(target_os = "windows")]
@@ -70,6 +71,82 @@ pub fn shutdown() {
     crate::audio::voice::stop();
     #[cfg(target_os = "linux")]
     crate::external::pipewire::stop();
+}
+
+static APP: once_cell::sync::OnceCell<tauri::AppHandle> = once_cell::sync::OnceCell::new();
+/// The last answer the user was told about, so one mute gives one notification.
+static MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Checks whether the system has Midah's sounds muted, and tells the UI if that changed.
+/// Returns (muted, changed).
+fn check_mute() -> (bool, bool) {
+    use std::sync::atomic::Ordering;
+    #[cfg(target_os = "linux")]
+    let muted = match crate::external::pipewire::sounds_muted() {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!("Couldn't check whether Midah is muted: {}", e);
+            return (MUTED.load(Ordering::SeqCst), false);
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let muted = false;
+    let changed = MUTED.swap(muted, Ordering::SeqCst) != muted;
+    if changed {
+        if muted {
+            tracing::warn!("Midah's sounds are muted in the system's volume mixer; the mic gets silence");
+        } else {
+            tracing::info!("Midah's sounds are no longer muted");
+        }
+        if let Some(app) = APP.get() {
+            use tauri::Emitter;
+            let _ = app.emit("sounds-muted", muted);
+        }
+    }
+    (muted, changed)
+}
+
+/// Called when a sound starts going into the mic: watches for a mute until the sounds end.
+/// Hotkeys are mostly used with Midah out of sight, so this also sends a notification.
+pub fn watch_mute() {
+    use std::sync::atomic::Ordering;
+    if !cfg!(target_os = "linux") || WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        loop {
+            if let (true, true) = check_mute() {
+                #[cfg(target_os = "linux")]
+                let _ = std::process::Command::new("notify-send")
+                    .args(["--app-name=Midah", "Nobody can hear your sounds", "Midah is muted in your system's volume mixer. Open Midah to unmute it."])
+                    .status();
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if crate::audio::mic::mic_mixer().is_idle() {
+                break;
+            }
+        }
+        WATCHING.store(false, Ordering::SeqCst);
+    });
+}
+
+#[tauri::command]
+pub async fn get_sounds_muted() -> Result<bool, String> {
+    wait_for_launch().await;
+    tauri::async_runtime::spawn_blocking(|| check_mute().0).await.map_err(|e| e.to_string())
+}
+
+/// Undoes a mute made in the system's volume mixer. Returns whether it's still muted.
+#[tauri::command]
+pub async fn unmute_sounds() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(target_os = "linux")]
+        crate::external::pipewire::unmute_sounds()?;
+        Ok(check_mute().0)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -152,7 +229,12 @@ pub async fn enable_mic(app: tauri::AppHandle, device_id: String) -> Result<MicS
         let _ = crate::database::save_setting("mic_enabled", "true");
         let _ = crate::database::save_setting("mic_device", &device_id);
         let id = device_id.clone();
-        tauri::async_runtime::spawn_blocking(move || crate::external::pipewire::start(Some(id)))
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::audio::voice::stop();
+            crate::external::pipewire::start(Some(id))?;
+            crate::audio::voice::start(None);
+            Ok::<_, String>(())
+        })
             .await
             .map_err(|e| e.to_string())??;
     }
@@ -177,7 +259,7 @@ pub async fn disable_mic(device_id: String) -> Result<MicStatus, String> {
     {
         let _ = &device_id;
         let _ = crate::database::save_setting("mic_enabled", "false");
-        tauri::async_runtime::spawn_blocking(crate::external::pipewire::stop).await.map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(|| { crate::audio::voice::stop(); crate::external::pipewire::stop(); }).await.map_err(|e| e.to_string())?;
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {

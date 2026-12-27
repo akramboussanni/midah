@@ -51,20 +51,6 @@
   @apply bg-dim;
 }
 
-.sound-card {
-  @apply relative overflow-hidden rounded-lg bg-sunken border border-line transition-all duration-300 ease-out;
-  backdrop-filter: blur(10px);
-}
-
-.sound-card:hover {
-  @apply shadow-lg;
-}
-
-.sound-card.playing {
-  @apply border-dim;
-  animation: pulse-glow 2s ease-in-out infinite alternate;
-}
-
 .waveform-bar {
   transition: height 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease-in-out;
   transform-origin: bottom center;
@@ -90,12 +76,6 @@
   100% {
     box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
   }
-}
-
-.sound-card.playing::before {
-  content: '';
-  @apply absolute inset-0 bg-fg/5;
-  animation: ripple 2s ease-in-out infinite;
 }
 
 .waveform {
@@ -179,14 +159,6 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-.card-hover {
-  @apply transition-all duration-300 ease-out;
-}
-
-.card-hover:hover {
-  @apply transform translate-y-[-2px] shadow-xl shadow-black/20;
 }
 
 .loading-dots {
@@ -279,16 +251,6 @@
   50% {
     transform: scaleY(1.8);
   }
-}
-
-.title-bar {
-  -webkit-app-region: drag;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.title-bar button {
-  -webkit-app-region: no-drag;
 }
 
 /* Colours are named in tailwind.config.js; use those, not raw greys or hex. */

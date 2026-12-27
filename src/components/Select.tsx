@@ -4,7 +4,7 @@ import { Check, ChevronDown } from 'lucide-react';
 interface SelectProps {
   label: string;
   value: string;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; hint?: string }[];
   onChange: (value: string) => void;
 }
 
@@ -84,7 +84,10 @@ export const Select = ({ label, value, options, onChange }: SelectProps) => {
               onClick={() => pick(i)}
               className={`flex cursor-pointer items-start justify-between gap-2 px-3 py-2 text-sm text-fg ${i === active ? 'bg-control' : ''}`}
             >
-              <span className="min-w-0 break-words">{o.label}</span>
+              <span className="min-w-0 break-words">
+                {o.label}
+                {o.hint && <span className="block text-xs text-dim">{o.hint}</span>}
+              </span>
               {o.value === value && <Check className="mt-0.5 h-4 w-4 flex-shrink-0" />}
             </li>
           ))}

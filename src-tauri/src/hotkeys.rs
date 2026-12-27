@@ -13,6 +13,9 @@ use once_cell::sync::OnceCell;
 pub enum HotkeyAction {
     PlaySound { sound_id: String },
     StopAllSounds,
+    PauseLast,
+    ResumeLast,
+    StopLast,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +47,7 @@ pub struct HotkeyManager {
     bindings: Mutex<HashMap<String, HotkeyBinding>>,
     key_map: Mutex<HashMap<(String, Modifiers), String>>,
     event_sender: mpsc::Sender<HotkeyAction>,
+    held: Mutex<std::collections::HashSet<Key>>,
     modifier_state: Mutex<Modifiers>,
     status: Mutex<HotkeyStatus>,
     /// The desktop delivers the hotkeys; ignore what rdev sees, or they'd fire twice.
@@ -81,6 +85,7 @@ impl HotkeyManager {
             bindings: Mutex::new(HashMap::new()),
             key_map: Mutex::new(HashMap::new()),
             event_sender,
+            held: Mutex::default(),
             modifier_state: Mutex::new(Modifiers::default()),
             status: Mutex::new(HotkeyStatus { backend: "native".into(), ..Default::default() }),
             portal_active: AtomicBool::new(false),
@@ -124,6 +129,9 @@ impl HotkeyManager {
         let id = match &action {
             HotkeyAction::PlaySound { sound_id } => format!("sound_{}", sound_id),
             HotkeyAction::StopAllSounds => "global_stop".to_string(),
+            HotkeyAction::PauseLast => "global_pause_last".to_string(),
+            HotkeyAction::ResumeLast => "global_resume_last".to_string(),
+            HotkeyAction::StopLast => "global_stop_last".to_string(),
         };
         let binding = HotkeyBinding {
             id: id.clone(),
@@ -201,6 +209,8 @@ impl HotkeyManager {
                 
                 if !is_modifier_key(key) {
                     let current_modifiers = *self.modifier_state.lock().unwrap();
+                    let first = self.held.lock().unwrap().insert(key);
+                    let bindings = self.bindings.lock().unwrap();
                     let key_map = self.key_map.lock().unwrap();
                     // The UI stores what a key types ("!"), which rdev only sometimes knows.
                     let typed = event.name.as_deref().map(normalize_key);
@@ -211,13 +221,15 @@ impl HotkeyManager {
                         .flatten()
                         .find_map(|k| key_map.get(&(k, current_modifiers)))
                     {
-                        if let Some(binding) = self.bindings.lock().unwrap().get(binding_id) {
+                        if let Some(binding) = bindings.get(binding_id) {
+                            if !first && !matches!(binding.action, HotkeyAction::PlaySound { .. }) { return; }
                             let _ = self.event_sender.blocking_send(binding.action.clone());
                         }
                     }
                 }
             }
             EventType::KeyRelease(key) => {
+                self.held.lock().unwrap().remove(&key);
                 self.update_modifier_state(key, false);
             }
             _ => {}
@@ -251,6 +263,10 @@ pub static HOTKEY_MANAGER: OnceCell<Arc<HotkeyManager>> = OnceCell::new();
 #[tauri::command]
 pub async fn register_hotkey(_app: AppHandle, key: String, modifiers: Modifiers, sound_id: String) -> Result<String, String> {
     if let Some(manager) = HOTKEY_MANAGER.get() {
+        if manager.get_bindings().iter().any(|b| b.id.starts_with("global_")
+            && b.modifiers == modifiers && normalize_key(&b.key) == normalize_key(&key)) {
+            return Err("That shortcut is assigned to playback.".into());
+        }
         let id = manager.add_binding(
             key,
             modifiers,
@@ -305,7 +321,7 @@ impl From<HotkeyBinding> for FrontendHotkeyBinding {
         let hotkey_string = hotkey_to_string(&binding.key, &binding.modifiers);
         let action_string = match binding.action {
             HotkeyAction::PlaySound { .. } => "PlaySound".to_string(),
-            HotkeyAction::StopAllSounds => "StopAllSounds".to_string(),
+            action => format!("{action:?}"),
         };
         
         FrontendHotkeyBinding {
@@ -339,49 +355,32 @@ pub async fn get_hotkey_bindings(_app: AppHandle) -> Result<Vec<FrontendHotkeyBi
 }
 
 #[tauri::command]
-pub async fn register_global_stop_hotkey(_app: tauri::AppHandle, key: String, modifiers: Modifiers) -> Result<(), String> {
-    use crate::database;
-    use chrono::Utc;
-    let hotkey = Hotkey { key: key.clone(), modifiers: modifiers.clone() };
-    let hotkey_json = serde_json::to_string(&hotkey).map_err(|e| e.to_string())?;
-    database::save_setting("hotkey_stop_playback", &hotkey_json).map_err(|e| e.to_string())?;
-    
-    if let Some(manager) = HOTKEY_MANAGER.get() {
-        let binding_id = "global_stop";
-        // Replaces the old one. Removing it first would make the desktop ask for approval again.
-        let _ = database::remove_hotkey_binding(binding_id);
-        manager.add_binding(key.clone(), modifiers, HotkeyAction::StopAllSounds, Some(binding_id.to_string())).map_err(|e| e.to_string())?;
-        
-        let binding = HotkeyBinding {
-            id: binding_id.to_string(),
-            key,
-            modifiers,
-            action: HotkeyAction::StopAllSounds,
-            sound_id: None,
-            created_at: Utc::now(),
-        };
-        database::save_hotkey_binding(&binding).map_err(|e| e.to_string())?;
-        
-        Ok(())
+pub async fn set_playback_hotkey(id: String, hotkey: Option<Hotkey>) -> Result<(), String> {
+    let manager = HOTKEY_MANAGER.get().ok_or("Hotkey manager not initialized")?;
+    let action = match id.as_str() {
+        "global_stop" => HotkeyAction::StopAllSounds,
+        "global_pause_last" => HotkeyAction::PauseLast,
+        "global_resume_last" => HotkeyAction::ResumeLast,
+        "global_stop_last" => HotkeyAction::StopLast,
+        _ => return Err("Unknown playback shortcut".into()),
+    };
+    if let Some(Hotkey { key, modifiers }) = hotkey {
+        if manager.get_bindings().iter().any(|b| b.id != id && b.modifiers == modifiers && normalize_key(&b.key) == normalize_key(&key)) {
+            return Err("That shortcut is already assigned.".into());
+        }
+        crate::database::save_hotkey_binding(&HotkeyBinding {
+            id: id.clone(), key: key.clone(), modifiers, action: action.clone(),
+            sound_id: None, created_at: Utc::now(),
+        }).map_err(|e| e.to_string())?;
+        manager.add_binding_no_persist(key, modifiers, action, None).map_err(|e| e.to_string())?;
     } else {
-        Err("Hotkey manager not initialized".into())
+        crate::database::remove_hotkey_binding(&id).map_err(|e| e.to_string())?;
+        manager.remove_binding(&id);
     }
-}
-
-#[tauri::command]
-pub async fn unregister_global_stop_hotkey(_app: tauri::AppHandle) -> Result<(), String> {
-    use crate::database;
-    
-    let _ = database::save_setting("hotkey_stop_playback", "");
-    
-    if let Some(manager) = HOTKEY_MANAGER.get() {
-        let binding_id = "global_stop";
-        let _ = manager.remove_binding(binding_id);
-        let _ = database::remove_hotkey_binding(binding_id);
-        Ok(())
-    } else {
-        Err("Hotkey manager not initialized".into())
+    if id == "global_stop" {
+        crate::database::save_setting("hotkey_stop_playback", "").map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -465,6 +464,27 @@ mod tests {
         assert_eq!(us_shifted_digit("9").as_deref(), Some("("));
         assert_eq!(us_shifted_digit("0").as_deref(), Some(")"));
         assert_eq!(us_shifted_digit("A"), None);
+    }
+
+    #[test]
+    fn playback_bindings_coexist_and_ignore_key_repeat() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let manager = HotkeyManager::new(tx);
+        for (key, action) in [("1", HotkeyAction::PauseLast), ("2", HotkeyAction::ResumeLast), ("3", HotkeyAction::StopLast)] {
+            manager.add_binding_no_persist(key.into(), Modifiers::default(), action, None).unwrap();
+        }
+        let send = |event_type| manager.handle_event(&Event {
+            time: std::time::SystemTime::now(), name: None, event_type,
+        });
+        send(EventType::KeyPress(Key::Num1));
+        send(EventType::KeyPress(Key::Num1));
+        assert!(matches!(rx.try_recv(), Ok(HotkeyAction::PauseLast)));
+        assert!(rx.try_recv().is_err());
+        send(EventType::KeyRelease(Key::Num1));
+        send(EventType::KeyPress(Key::Num2));
+        send(EventType::KeyPress(Key::Num3));
+        assert!(matches!(rx.try_recv(), Ok(HotkeyAction::ResumeLast)));
+        assert!(matches!(rx.try_recv(), Ok(HotkeyAction::StopLast)));
     }
 
     #[test]

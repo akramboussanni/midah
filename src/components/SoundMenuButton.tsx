@@ -12,7 +12,7 @@ interface SoundMenuButtonProps {
   onSetCategories: (soundId: string, categories: string[]) => void;
   onSetDisplayName: (soundId: string, displayName: string | null) => void;
   availableCategories: string[];
-  onVolumeChange?: (soundId: string, volume: number) => void;
+  onVolumeChange: (soundId: string, volume: number) => void;
 }
 
 export const SoundMenuButton = ({
@@ -41,11 +41,11 @@ export const SoundMenuButton = ({
       <button
         ref={menuBtnRef}
         onClick={() => setIsMenuOpen(!isMenuOpen)}
-        className="p-2 rounded-lg bg-control hover:bg-control-hover transition-colors duration-200 flex-shrink-0"
+        className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-control hover:text-fg ${isMenuOpen ? 'bg-control text-fg' : 'text-dim'}`}
         aria-label="More options"
         data-menu-button
       >
-        <MoreVertical className="h-4 w-4 text-dim" />
+        <MoreVertical className="h-4 w-4" />
       </button>
       {isMenuOpen && (
                     <SoundCardMenu

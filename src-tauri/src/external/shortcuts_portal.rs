@@ -176,12 +176,18 @@ struct Wanted {
 enum ActionKey {
     Play(String),
     Stop,
+    PauseLast,
+    ResumeLast,
+    StopLast,
 }
 
 impl From<&ActionKey> for HotkeyAction {
     fn from(a: &ActionKey) -> Self {
         match a {
             ActionKey::Play(id) => HotkeyAction::PlaySound { sound_id: id.clone() },
+            ActionKey::PauseLast => HotkeyAction::PauseLast,
+            ActionKey::ResumeLast => HotkeyAction::ResumeLast,
+            ActionKey::StopLast => HotkeyAction::StopLast,
             ActionKey::Stop => HotkeyAction::StopAllSounds,
         }
     }
@@ -199,6 +205,9 @@ fn wanted(bindings: Vec<HotkeyBinding>) -> Vec<Wanted> {
                     let name = sound.display_name.filter(|n| !n.is_empty()).unwrap_or(sound.name);
                     (format!("Play {}", name), ActionKey::Play(sound_id))
                 }
+                HotkeyAction::PauseLast => ("Pause last played sound".to_string(), ActionKey::PauseLast),
+                HotkeyAction::ResumeLast => ("Resume last paused sound".to_string(), ActionKey::ResumeLast),
+                HotkeyAction::StopLast => ("Stop last played sound".to_string(), ActionKey::StopLast),
                 HotkeyAction::StopAllSounds => ("Stop all sounds".to_string(), ActionKey::Stop),
             };
             Some(Wanted { id: b.id, description, trigger, action })
