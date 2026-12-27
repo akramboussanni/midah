@@ -13,7 +13,9 @@
 
 Midah mixes soundboard clips with your voice. Turn on **Play sounds into your mic** and the people in your call or game hear both. You don’t need to install or route audio through a separate virtual cable.
 
-On Windows, Midah adds an effect to your microphone during setup. On Linux with PipeWire and WirePlumber 0.5+, Midah filters your existing mic. If that’s unavailable, Midah creates a temporary **Midah Microphone** and makes it the default input while the app is open.
+**Windows setup** — Click **Set up microphone** on the Sounds tab, choose the mic you use for voice chat, and click **Enable mic**. Approve the Windows admin prompt to install the effect. Until you do, only you hear the soundboard.
+
+On Linux, **Play sounds into your mic** is on by default. With PipeWire and WirePlumber 0.5+, Midah filters your existing mic. If that’s unavailable, Midah creates a temporary **Midah Microphone** and makes it the default input while the app is open.
 
 ### Support
 [Open a GitHub issue](https://github.com/akramboussanni/midah/issues) for help or to report a bug.

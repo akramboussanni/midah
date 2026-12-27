@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Search, Plus, StopCircle, X, ListMusic, Headphones, Keyboard, SlidersHorizontal } from 'lucide-react';
+import { Search, Plus, StopCircle, X, Mic, ListMusic, Headphones, Keyboard, SlidersHorizontal } from 'lucide-react';
 import { TabType, Hotkey } from './types';
 import { useAudio } from './hooks/useAudio';
 import { useSounds } from './hooks/useSounds';
@@ -131,6 +131,13 @@ function App() {
 
   (window as any).debugAudioStatus = debugAudioStatus;
 
+  const openDevices = () => {
+    setShowHelpDialog(false);
+    setActiveTab('settings');
+    setSettingsTab('devices');
+    loadMicStatus();
+  };
+
   const handleTabChange = (tab: TabType) => {
     setActiveTab(tab);
     if (tab === 'settings') {
@@ -257,6 +264,17 @@ function App() {
           <Navigation activeTab={activeTab} onTabChange={handleTabChange} />
         </Header>
 
+        {activeTab === 'sounds' && micStatus?.platform === 'windows' && !micStatus.active && (
+          <div className="flex shrink-0 items-center gap-3 border-b border-line bg-raised px-6 py-3">
+            <Mic className="h-5 w-5 shrink-0 text-dim" />
+            <div className="flex-1" role="status">
+              <p className="text-sm font-medium">Only you can hear your sounds</p>
+              <p className="text-xs text-dim">Set up your microphone to share sounds in calls and games.</p>
+            </div>
+            <button className="btn btn-light shrink-0" onClick={openDevices}>Set up microphone</button>
+          </div>
+        )}
+
         {soundsMuted && (
           <div role="alert" className="flex flex-shrink-0 items-center justify-between gap-6 bg-control px-6 py-3">
             <div className="min-w-0 text-sm">
@@ -324,7 +342,7 @@ function App() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    {micStatus && !micStatus.active && (
+                    {micStatus && micStatus.platform !== 'windows' && !micStatus.active && (
                       <button
                         onClick={() => setShowHelpDialog(true)}
                         className="text-sm text-dim hover:text-fg mr-3"
@@ -465,7 +483,7 @@ function App() {
                     className="btn"
                   >Close</button>
                   <button
-                    onClick={async () => { setShowHelpDialog(false); setActiveTab('settings'); setSettingsTab('devices'); loadMicStatus(); }}
+                    onClick={openDevices}
                     className="btn btn-light"
                   >Open Devices</button>
                 </div>

@@ -18,7 +18,7 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
   const isWindows = status?.platform === 'windows';
   const devices = status?.devices ?? [];
   const wrapped = devices.find(d => d.enabled);
-  const selected = picked || wrapped?.id || devices.find(d => d.is_default)?.id || devices[0]?.id || '';
+  const selected = devices.find(d => d.id === picked)?.id || wrapped?.id || devices.find(d => d.is_default)?.id || devices[0]?.id || '';
   const enabled = !!devices.find(d => d.id === selected)?.enabled;
 
   if (!status || !status.supported) {
@@ -42,11 +42,17 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
       ? 'Apps using this mic hear your sounds'
       : 'Apps hear them through "Midah Microphone"'
     : isWindows
-    ? 'Windows asks for permission, and audio cuts out for a second'
+    ? 'Approve the Windows admin prompt to install the mic effect. Audio may briefly cut out.'
     : 'Only you hear your sounds';
 
   return (
     <Group title="Microphone">
+      {isWindows && !status.active && (
+        <p className="px-4 py-3 text-sm">
+          {selected ? 'Choose the same microphone you use in your call or game, then click Enable mic.'
+            : 'Connect a microphone, then reopen Settings to set it up.'}
+        </p>
+      )}
       <Row label="Your microphone">
         <Select
           label="Your microphone"
@@ -56,12 +62,18 @@ export const MicSettings = ({ status, busy, error, micVolume, onMicVolumeChange,
         />
       </Row>
       <Row label="Play sounds into your mic" hint={hint}>
-        <Switch
-          label="Play sounds into your mic"
-          checked={enabled}
-          disabled={busy || !selected}
-          onChange={on => (on ? onEnable(selected) : onDisable(selected))}
-        />
+        {isWindows && !enabled ? (
+          <button className="btn btn-light" disabled={busy || !selected} onClick={() => onEnable(selected)}>
+            {busy ? 'Setting up…' : 'Enable mic'}
+          </button>
+        ) : (
+          <Switch
+            label="Play sounds into your mic"
+            checked={enabled}
+            disabled={busy || !selected}
+            onChange={on => (on ? onEnable(selected) : onDisable(selected))}
+          />
+        )}
       </Row>
       {status.active && status.message && (
         <div className="flex items-center justify-between gap-6 px-4 py-3">
