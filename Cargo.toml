@@ -50,7 +50,9 @@ sha2 = "0.10"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
 libloading = "0.8.8"
-ashpd = { version = "0.11", default-features = false, features = ["tokio", "wayland", "raw_handle"] }
+# Use the same async-io D-Bus backend as the single-instance plugin.
+# The tokio feature leaves its blocking callback server idle between calls.
+ashpd = { version = "0.11", default-features = false, features = ["async-std", "wayland", "raw_handle"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
