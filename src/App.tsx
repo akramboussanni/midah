@@ -31,9 +31,12 @@ function App() {
   const [activeTab, setActiveTab] = useState<TabType>('sounds');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
+  const [closeToTray, setCloseToTray] = useState(false);
+  const [trayBusy, setTrayBusy] = useState(true);
+  const [trayError, setTrayError] = useState('');
   const [concurrentAudio, setConcurrentAudio] = useState(true);
   const [dbCategories, setDbCategories] = useState<string[]>([]);
-  const [settingsTab, setSettingsTab] = useState<'devices' | 'general' | 'hotkeys'>('devices');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'devices' | 'hotkeys'>('general');
   const [showHelpDialog, setShowHelpDialog] = useState(false);
   const [isPlayingDrawerOpen, setIsPlayingDrawerOpen] = useState(false);
   const [ytDlpUpdate, setYtDlpUpdate] = useState<{ busy: boolean; error?: boolean; text?: string }>({ busy: false });
@@ -131,38 +134,17 @@ function App() {
   const handleTabChange = (tab: TabType) => {
     setActiveTab(tab);
     if (tab === 'settings') {
+      setSettingsTab('general');
       loadMicStatus();
-      if (settingsTab === 'hotkeys') {
-        reloadHotkeyBindings();
-      }
     }
   };
 
   useEffect(() => {
+    invoke<boolean>('close_to_tray_enabled').then(setCloseToTray)
+      .catch(e => setTrayError(String(e))).finally(() => setTrayBusy(false));
     loadConcurrentAudioSetting();
     loadCategories();
   }, []);
-
-  useEffect(() => {
-    const unlistenPlay = listen<string>('hotkey-play-sound', (event) => {
-      const soundId = event.payload;
-      console.log('[frontend] Received hotkey-play-sound event:', event);
-      handlePlaySound(soundId);
-    });
-
-    const unlistenStop = listen('hotkey-stop-all-sounds', (event) => {
-      console.log('[frontend] Received hotkey-stop-all-sounds event:', event);
-      handleStopAllSounds();
-    });
-
-    return () => {
-      unlistenPlay.then(f => f());
-      unlistenStop.then(f => f());
-    };
-  }, [handlePlaySound, handleStopAllSounds]);
-
-
-
 
   const loadCategories = async () => {
     try {
@@ -483,9 +465,9 @@ function App() {
                     className="btn"
                   >Close</button>
                   <button
-                    onClick={async () => { setShowHelpDialog(false); setActiveTab('settings'); setSettingsTab('devices'); }}
+                    onClick={async () => { setShowHelpDialog(false); setActiveTab('settings'); setSettingsTab('devices'); loadMicStatus(); }}
                     className="btn btn-light"
-                  >Open Settings</button>
+                  >Open Devices</button>
                 </div>
               </div>
             </div>
@@ -496,9 +478,10 @@ function App() {
           {activeTab === 'settings' && (
             <div className="flex w-full">
               <nav aria-label="Settings" className="w-64 flex-shrink-0 space-y-1 overflow-y-auto border-r border-line p-4">
-                {([['devices', 'Devices', Headphones], ['hotkeys', 'Hotkeys', Keyboard], ['general', 'General', SlidersHorizontal]] as const).map(([id, label, Icon]) => (
+                {([['general', 'General', SlidersHorizontal], ['devices', 'Devices', Headphones], ['hotkeys', 'Hotkeys', Keyboard]] as const).map(([id, label, Icon]) => (
                   <button
                     key={id}
+                    aria-current={settingsTab === id ? 'page' : undefined}
                     onClick={() => {
                       setSettingsTab(id);
                       if (id === 'hotkeys') reloadHotkeyBindings();
@@ -510,7 +493,7 @@ function App() {
                   </button>
                 ))}
               </nav>
-              <div className="min-w-0 flex-1 overflow-y-auto">
+              <div key={settingsTab} className="min-w-0 flex-1 overflow-y-auto">
                 <div className="max-w-4xl space-y-6 px-6 pt-5 pb-12">
                   {settingsTab === 'devices' && (
                     <>
@@ -534,11 +517,6 @@ function App() {
                         onEnable={enableMic}
                         onDisable={disableMic}
                       />
-                      <VoiceIsolation settings micActive={!!micStatus?.active} busy={micBusy}
-                        onUpdateEffect={micStatus?.platform === 'windows' ? () => {
-                          const mic = micStatus.devices.find(d => d.enabled);
-                          if (mic) enableMic(mic.id);
-                        } : undefined} />
                     </>
                   )}
                   {settingsTab === 'hotkeys' && (
@@ -609,10 +587,33 @@ function App() {
                   )}
                   {settingsTab === 'general' && (
                     <>
+                      <VoiceIsolation settings micActive={!!micStatus?.active} busy={micBusy}
+                        onUpdateEffect={micStatus?.platform === 'windows' ? () => {
+                          const mic = micStatus.devices.find(d => d.enabled);
+                          if (mic) enableMic(mic.id);
+                        } : undefined} />
                       <Group title="Playback">
                         <Row label="Play several sounds at once" hint="When off, a new sound stops the one playing">
                           <Switch label="Play several sounds at once" checked={concurrentAudio} onChange={handleConcurrentAudioChange} />
                         </Row>
+                      </Group>
+                      <Group title="Window">
+                        <Row label="Close to tray" hint="× hides Midah and keeps hotkeys active. Quit from the tray menu.">
+                          <Switch label="Close to tray" checked={closeToTray} disabled={trayBusy}
+                            onChange={async enabled => {
+                              setTrayBusy(true);
+                              setTrayError('');
+                              try {
+                                await invoke('set_close_to_tray', { enabled });
+                                setCloseToTray(enabled);
+                              } catch (e) {
+                                setTrayError(String(e));
+                              } finally {
+                                setTrayBusy(false);
+                              }
+                            }} />
+                        </Row>
+                        {trayError && <p className="px-4 py-2 text-xs text-danger-text" role="alert">{trayError}</p>}
                       </Group>
                       <Group title="Troubleshooting">
                         <Row

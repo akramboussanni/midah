@@ -8,6 +8,7 @@ mod soundboard;
 mod hotkeys;
 mod app_handlers;
 mod updater;
+mod tray;
 
 use external::*;
 
@@ -56,9 +57,6 @@ fn main() {
         .with(tracing_subscriber::fmt::layer())
         .init();
 
-    std::thread::spawn(|| { audio::get_audio_manager(); });
-    audio::get_audio_engine();
-
     let context = tauri::generate_context!();
     // Tao installs its own GTK header on Wayland. Delay the first show on KDE
     // so GTK can negotiate a native frame before the window is realized.
@@ -80,10 +78,18 @@ fn main() {
     };
 
     tauri::Builder::default()
+        // Register before any plugin or setup that opens devices or binds shortcuts.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tracing::info!("Restoring existing Midah window");
+            tray::restore(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(Mutex::new(audio::AudioManager::new().expect("Failed to initialize AudioManager")))
+        .on_window_event(tray::on_window_event)
         .setup(move |app| {
+            app.manage(Mutex::new(audio::AudioManager::new()?));
+            std::thread::spawn(|| { audio::get_audio_manager(); });
+            audio::get_audio_engine();
             #[cfg(target_os = "linux")]
             if use_kde_frame {
                 use gtk::prelude::{GtkWindowExt, WidgetExt};
@@ -103,6 +109,7 @@ fn main() {
             }
             let db_path = app.path().app_data_dir().unwrap().join("soundboard.db");
             database::init_database(&db_path)?;
+            tray::init(app.handle());
             let app_for_mic = app.handle().clone();
             std::thread::spawn(move || external::mic::start_on_launch(app_for_mic));
 
@@ -120,13 +127,25 @@ fn main() {
                     if let Some(action) = event_receiver.blocking_recv() {
                         match action {
                             HotkeyAction::PlaySound { sound_id } => {
-                                let _ = app_handle.emit("hotkey-play-sound", sound_id);
+                                // The webview may be suspended while hidden. Only notify it of state changes.
+                                let single = database::get_setting("concurrent_audio").ok().flatten().as_deref() == Some("false");
+                                if single {
+                                    audio::get_audio_engine().send_command(audio::AudioCommand::StopAll);
+                                    let _ = app_handle.emit("playback-reset", ());
+                                }
+                                match tauri::async_runtime::block_on(soundboard::play_sound(sound_id.clone())) {
+                                    Ok(()) => {
+                                        let _ = app_handle.emit("playback-change", (sound_id, true, false, None::<f32>));
+                                    }
+                                    Err(e) => tracing::warn!("Hotkey playback failed: {e}"),
+                                }
                             }
                             HotkeyAction::PauseLast => audio::get_audio_engine().send_command(audio::AudioCommand::Playback(audio::PlaybackAction::PauseLast, app_handle.clone())),
                             HotkeyAction::ResumeLast => audio::get_audio_engine().send_command(audio::AudioCommand::Playback(audio::PlaybackAction::ResumeLast, app_handle.clone())),
                             HotkeyAction::StopLast => audio::get_audio_engine().send_command(audio::AudioCommand::Playback(audio::PlaybackAction::StopLast, app_handle.clone())),
                             HotkeyAction::StopAllSounds => {
-                                let _ = app_handle.emit("hotkey-stop-all-sounds", ());
+                                audio::get_audio_engine().send_command(audio::AudioCommand::StopAll);
+                                let _ = app_handle.emit("playback-reset", ());
                             }
                         }
                     }
@@ -137,6 +156,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tray::close_to_tray_enabled,
+            tray::set_close_to_tray,
             audio::get_audio_devices,
             audio::set_output_device,
             audio::set_input_device,

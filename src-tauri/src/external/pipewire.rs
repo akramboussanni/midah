@@ -492,6 +492,9 @@ pub fn start(mic: Option<String>) -> Result<(), String> {
 /// through Midah's voice isolation first.
 pub fn start_with(mic: Option<String>, isolate: bool) -> Result<(), String> {
     pipewire_running()?;
+    // Detach the voice stream before removing its sink. Otherwise the audio
+    // server can move that stream to the default speakers during reconfiguration.
+    crate::audio::mic::mic_mixer().set_sink(None);
     let previous_default = match RUNNING.lock().unwrap().take() {
         Some(mut r) => {
             if let Some(mut c) = r.filter.take() {

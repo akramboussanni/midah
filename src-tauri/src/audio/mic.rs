@@ -389,6 +389,9 @@ pub mod linux_sink {
                 "--playback".to_string(),
                 "--raw".into(),
                 format!("--device={}", self.target),
+                // Never follow a disappearing virtual sink to the headset.
+                "--property=node.dont-reconnect=true".into(),
+                "--property=node.dont-fallback=true".into(),
                 "--format=float32le".into(),
                 format!("--rate={}", RATE),
                 "--channels=2".into(),

@@ -152,7 +152,7 @@ impl Filter {
         });
         let filter = Self { child, input, output };
         filter.output.recv_timeout(Duration::from_secs(6))
-            .map_err(|_| format!("Could not start {model}. Check the model in Settings → Devices."))?;
+            .map_err(|_| format!("Could not start {model}. Check the model in Settings → General."))?;
         Ok(filter)
     }
 

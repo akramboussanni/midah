@@ -191,7 +191,8 @@ export const VoiceIsolation = ({ micActive, onUpdateEffect, busy, settings = fal
           )}
       <MicTest key={`${model}-${mode}-${status.state}-${micActive}-${busy}`}
         filter={deep ? `${model} · ${mode}` : model}
-        disabledReason={!micActive || busy ? 'Enable your mic above to test it.'
+        disabledReason={busy ? 'Connecting microphone…'
+          : !micActive ? 'Enable your mic in Devices to test it.'
           : mode === 'Off' ? 'Turn on suppression to compare original and filtered audio.'
           : status.state !== 'on' ? 'Available when the filter is ready.' : ''} />
       {!deep && (
@@ -219,7 +220,7 @@ export const VoiceIsolation = ({ micActive, onUpdateEffect, busy, settings = fal
     <div ref={panel} className="relative flex items-center gap-2">
       {(pending || (micActive && activity(status)) || error) && (
         <span role="status" className={`text-xs ${failed || error ? 'text-danger-text' : 'text-dim'}`}>
-          {error || failed ? 'Check Devices' : label}
+          {error || failed ? 'Check General' : label}
         </span>
       )}
       <button ref={trigger} aria-expanded={open} aria-controls="noise-options"

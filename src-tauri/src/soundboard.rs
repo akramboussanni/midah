@@ -112,7 +112,7 @@ pub async fn remove_sound(id: String, delete_file: Option<bool>) -> Result<(), S
 }
 
 #[tauri::command]
-pub async fn play_sound(id: String, state: tauri::State<'_, std::sync::Mutex<audio::AudioManager>>) -> Result<(), String> {
+pub async fn play_sound(id: String) -> Result<(), String> {
     let sound = database::get_sound_by_id(&id)
         .map_err(|e| e.to_string())?
         .ok_or("Sound not found")?;
@@ -122,8 +122,6 @@ pub async fn play_sound(id: String, state: tauri::State<'_, std::sync::Mutex<aud
     crate::audio::play_audio_file_command(sound.file_path.clone(), id.clone(), sound.start_position, sound.volume, Some(false))
         .await
         .map_err(|e| e.to_string())?;
-
-    let _ = &state;
 
     info!("Playing sound: {} (start: {:?}, volume: {})", sound.name, sound.start_position, sound.volume);
     Ok(())

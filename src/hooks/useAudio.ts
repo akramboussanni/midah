@@ -39,7 +39,15 @@ export const useAudio = () => {
       setPlayingSounds(prev => update(prev, active));
       setLocalOnlySounds(prev => update(prev, local));
     });
-    return () => { unlisten.then(remove => remove()); };
+    const reset = listen('playback-reset', () => {
+      setPlayingSounds(new Set());
+      setPausedSounds(new Map());
+      setLocalOnlySounds(new Set());
+    });
+    return () => {
+      unlisten.then(remove => remove());
+      reset.then(remove => remove());
+    };
   }, []);
 
   const loadAudioDevices = async () => {
