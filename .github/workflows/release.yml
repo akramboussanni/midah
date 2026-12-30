@@ -39,6 +39,18 @@ jobs:
 
       - run: npm ci
 
+      # A bundled libwayland-client is older than what newer Mesa needs, so WebKit can't start EGL
+      # and the window stays blank. Tauri uses the GTK plugin already in its cache, and the plugin
+      # runs after libraries are copied but before packaging, so drop the library there.
+      - name: Keep libwayland-client out of the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          plugin="$HOME/.cache/tauri/linuxdeploy-plugin-gtk.sh"
+          mkdir -p "$(dirname "$plugin")"
+          curl -fsSL -o "$plugin" https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
+          printf '\nfind "$APPDIR" -name "libwayland-client.so*" -delete\n' >> "$plugin"
+          chmod +x "$plugin"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
